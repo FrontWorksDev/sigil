@@ -286,3 +286,30 @@ func TestResolveKeepsTrailingSpaceInGitTop(t *testing.T) {
 		t.Errorf("Root = %q, want %q", p.Root, spaced)
 	}
 }
+
+// ~/.config は実体のフォルダで、その中の nvim だけが dotfiles へのリンクの場合（設計書 23 章）。
+// リンクの実体とその親をプロジェクトとして開くと、そこのコードがホストと全コンテナの Neovim の設定を
+// 書き換えられるので、秘密情報を含む場所として拒否する。
+func TestCheckSafeFollowsSymlinksInsideSensitiveDirs(t *testing.T) {
+	base := realTemp(t)
+	home := filepath.Join(base, "home")
+	dot := filepath.Join(home, "src", "dotfiles")
+	for _, d := range []string{filepath.Join(dot, "nvim"), filepath.Join(home, "src", "app"), filepath.Join(home, ".config")} {
+		mustMkdir(t, d)
+	}
+	if err := os.Symlink(filepath.Join(dot, "nvim"), filepath.Join(home, ".config", "nvim")); err != nil {
+		t.Fatal(err)
+	}
+	// 壊れたリンクは飛ばす（ほかの判定を止めない）
+	if err := os.Symlink(filepath.Join(home, "nowhere"), filepath.Join(home, ".config", "broken")); err != nil {
+		t.Fatal(err)
+	}
+	for _, root := range []string{dot, filepath.Join(home, "src"), filepath.Join(dot, "nvim")} {
+		if err := CheckSafe(root, home); err == nil || !strings.Contains(err.Error(), "秘密情報を含む場所") {
+			t.Errorf("CheckSafe(%q) = %v", root, err)
+		}
+	}
+	if err := CheckSafe(filepath.Join(home, "src", "app"), home); err != nil {
+		t.Errorf("app = %v", err)
+	}
+}

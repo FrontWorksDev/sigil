@@ -327,3 +327,24 @@ func TestPurgeNvimOnly(t *testing.T) {
 		t.Errorf("volume rm = %v", rms)
 	}
 }
+
+// -nvim-state には swap・undo（保存していない編集）があるので、消す前に知らせる（設計書 23 章）。
+func TestPurgeWarnsNvimState(t *testing.T) {
+	for _, tc := range []struct {
+		vols []string
+		want bool
+	}{
+		{[]string{"-nvim-data", "-nvim-state"}, true},
+		{[]string{"-nvim-data"}, false},
+	} {
+		e := newEnv(t)
+		for _, v := range tc.vols {
+			e.volume(e.name()+v, e.proj)
+		}
+		e.tty = "n\n"
+		e.run("purge")
+		if got := strings.Contains(e.stderr.String(), "swap・undo"); got != tc.want {
+			t.Errorf("%v: stderr = %s", tc.vols, e.stderr.String())
+		}
+	}
+}

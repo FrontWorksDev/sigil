@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -120,6 +121,30 @@ func CheckSafe(root, home string, extra ...string) error {
 	for _, s := range sensitive {
 		if r, err := filepath.EvalSymlinks(s); err == nil && r != s {
 			sensitive = append(sensitive, r)
+		}
+	}
+	// ホームの下の守る場所の直下にあるリンクの実体も守る（設計書 23 章）。~/.config は実体のフォルダで、
+	// ~/.config/nvim -> ~/src/dotfiles/nvim のように中身だけを dotfiles に置いていると、~/src/dotfiles は
+	// ~/.config の外なので開けてしまう。そのコードが Neovim の設定の Lua を書き換えると、全コンテナと
+	// ホストの Neovim で実行される（~/.config/gh などのトークンも同じ）。
+	// 読めないもの（権限がない、壊れたリンク）は飛ばす。判定を足すための確かめで、関係のない壊れたリンクで
+	// sigil を使えなくしないため。
+	for _, name := range sensitiveInHome {
+		dir := filepath.Join(home, name)
+		if r, err := filepath.EvalSymlinks(dir); err == nil {
+			dir = r
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if e.Type()&fs.ModeSymlink == 0 {
+				continue
+			}
+			if r, err := filepath.EvalSymlinks(filepath.Join(dir, e.Name())); err == nil {
+				sensitive = append(sensitive, r)
+			}
 		}
 	}
 	for _, s := range sensitive {

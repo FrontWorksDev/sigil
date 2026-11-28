@@ -313,3 +313,28 @@ func TestCheckSafeFollowsSymlinksInsideSensitiveDirs(t *testing.T) {
 		t.Errorf("app = %v", err)
 	}
 }
+
+// 守る場所の中のリンクで拒否したときは、どのリンクのせいかをエラーに出す（設計書 23 章、コードレビュー）。
+// ~/.config/x -> ~ のような広いリンクでは、すべてのプロジェクトが拒否されるので、直す場所が分からないと困る。
+func TestCheckSafeNamesLinkInsideSensitiveDir(t *testing.T) {
+	base := realTemp(t)
+	home := filepath.Join(base, "home")
+	dot := filepath.Join(home, "src", "dotfiles")
+	for _, d := range []string{filepath.Join(dot, "nvim"), filepath.Join(home, "src", "app"), filepath.Join(home, ".config")} {
+		mustMkdir(t, d)
+	}
+	nvimLink := filepath.Join(home, ".config", "nvim")
+	if err := os.Symlink(filepath.Join(dot, "nvim"), nvimLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckSafe(dot, home); err == nil || !strings.Contains(err.Error(), nvimLink) {
+		t.Errorf("dotfiles: %v", err)
+	}
+	wide := filepath.Join(home, ".config", "src")
+	if err := os.Symlink(filepath.Join(home, "src"), wide); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckSafe(filepath.Join(home, "src", "app"), home); err == nil || !strings.Contains(err.Error(), wide) {
+		t.Errorf("広いリンク: %v", err)
+	}
+}

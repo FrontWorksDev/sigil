@@ -129,6 +129,9 @@ func CheckSafe(root, home string, extra ...string) error {
 	// ホストの Neovim で実行される（~/.config/gh などのトークンも同じ）。
 	// 読めないもの（権限がない、壊れたリンク）は飛ばす。判定を足すための確かめで、関係のない壊れたリンクで
 	// sigil を使えなくしないため。
+	// via には、実体からリンクのパスを引けるように残す。~/.config/x -> ~/src のような広いリンクでは
+	// ~/src の中のすべてのプロジェクトが拒否されるので、エラーにリンクを出して、直す場所を分かるようにする。
+	via := map[string]string{}
 	for _, name := range sensitiveInHome {
 		dir := filepath.Join(home, name)
 		if r, err := filepath.EvalSymlinks(dir); err == nil {
@@ -142,17 +145,25 @@ func CheckSafe(root, home string, extra ...string) error {
 			if e.Type()&fs.ModeSymlink == 0 {
 				continue
 			}
-			if r, err := filepath.EvalSymlinks(filepath.Join(dir, e.Name())); err == nil {
+			link := filepath.Join(home, name, e.Name())
+			if r, err := filepath.EvalSymlinks(link); err == nil {
 				sensitive = append(sensitive, r)
+				if _, ok := via[r]; !ok {
+					via[r] = link
+				}
 			}
 		}
 	}
 	for _, s := range sensitive {
+		where := s
+		if l, ok := via[s]; ok {
+			where = s + "。" + l + " のリンクの先"
+		}
 		if within(root, s) {
-			return fmt.Errorf("%s は秘密情報を含む場所（%s）の中なので、マウントできません", root, s)
+			return fmt.Errorf("%s は秘密情報を含む場所（%s）の中なので、マウントできません", root, where)
 		}
 		if within(s, root) {
-			return fmt.Errorf("%s は秘密情報を含む場所（%s）を含むので、マウントできません", root, s)
+			return fmt.Errorf("%s は秘密情報を含む場所（%s）を含むので、マウントできません", root, where)
 		}
 	}
 	return nil

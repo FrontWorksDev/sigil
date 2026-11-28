@@ -56,12 +56,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # --- LazyVim が使うツール ------------------------------------------------
 # lua5.1 / luarocks: lazy.nvim が luarocks を使うプラグインを入れるためのもの。
-#   なければ lazy.nvim は hererocks で Lua と luarocks を ~/.local/share/nvim（全プロジェクト
-#   共通のボリューム）に自分でビルドする。apt で root 所有の場所に入れておけば、
+#   なければ lazy.nvim は hererocks で Lua と luarocks を ~/.local/share/nvim（プロジェクト
+#   ごとのボリューム）に自分でビルドする。apt で root 所有の場所に入れておけば、
 #   Lua と luarocks の本体はコンテナの中から書き換えられず、ビルドも走らない。
-#   ただし、luarocks で入れたパッケージ（ネイティブの .so を含む）は今までどおり
-#   ~/.local/share/nvim/lazy-rocks（共通のボリューム）に置かれる。プラグイン本体
-#   （~/.local/share/nvim/lazy）と同じく、プロジェクトをまたいで読み込まれる（issue #7）。
+#   luarocks で入れたパッケージ（ネイティブの .so を含む）は ~/.local/share/nvim/lazy-rocks に
+#   置かれる。以前は全プロジェクト共通のボリュームで、プロジェクトをまたいで読み込まれたが、
+#   プロジェクトごとにした（issue #7、設計書 23 章）。
 # libsqlite3-dev: snacks.picker の履歴（frecency）を SQLite に保存するためのもの。
 #   LuaJIT の FFI で libsqlite3.so を読むので、-dev にしかない .so の名前のリンクが要る。
 # bat: fzf-lua のプレビューと lazygit で使う。Debian では batcat という名前なので、fd と同じくリンクを張る。
@@ -231,7 +231,9 @@ RUN git config --system core.pager 'delta --navigate' \
     > /etc/xdg/lazygit/config.yml
 
 # 名前付きボリュームのマウント先を先に作っておく
-# （空のボリュームは初回にこのディレクトリの所有者を引き継ぐ）
+# （空のボリュームは初回にこのディレクトリの所有者を引き継ぐ）。
+# 空のボリュームは初回にイメージの中身も写すので、ここに何かを置くと全プロジェクトに同じものが入る。
+# ~/.local/share/nvim・~/.local/state/nvim などは空のままにすること（設計書 23 章）
 RUN mkdir -p \
       /home/${USERNAME}/.config \
       /home/${USERNAME}/.local/bin \

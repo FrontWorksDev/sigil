@@ -338,3 +338,57 @@ func TestCheckSafeNamesLinkInsideSensitiveDir(t *testing.T) {
 		t.Errorf("広いリンク: %v", err)
 	}
 }
+
+// stow などでファイルごとにリンクしている場合（~/.config/nvim は実体のフォルダで、中の init.lua が dotfiles への
+// リンク）も、dotfiles を守る場所にする（設計書 23 章、/code-review）。
+func TestCheckSafeFollowsPerFileLinksInConfig(t *testing.T) {
+	base := realTemp(t)
+	home := filepath.Join(base, "home")
+	dot := filepath.Join(home, "src", "dotfiles")
+	for _, d := range []string{filepath.Join(dot, "nvim", "lua"), filepath.Join(home, ".config", "nvim", "lua"), filepath.Join(home, "src", "app")} {
+		mustMkdir(t, d)
+	}
+	if err := os.WriteFile(filepath.Join(dot, "nvim", "lua", "x.lua"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(home, ".config", "nvim", "lua", "x.lua")
+	if err := os.Symlink(filepath.Join(dot, "nvim", "lua", "x.lua"), link); err != nil {
+		t.Fatal(err)
+	}
+	for _, root := range []string{dot, filepath.Join(home, "src")} {
+		err := CheckSafe(root, home)
+		if err == nil || !strings.Contains(err.Error(), "、"+link+" のリンクの先") {
+			t.Errorf("CheckSafe(%q) = %v", root, err)
+		}
+	}
+	if err := CheckSafe(filepath.Join(home, "src", "app"), home); err != nil {
+		t.Errorf("app = %v", err)
+	}
+}
+
+// リンクが数珠つなぎ（~/.config/nvim -> ~/src/dotfiles/nvim -> ~/store/nvim）のとき、途中のリンクの場所も守る。
+// 守らないと、~/src/dotfiles を開いたコードが途中のリンクを張り替え、ホストと全コンテナの Neovim の設定を差し替えられる。
+func TestCheckSafeProtectsIntermediateLinks(t *testing.T) {
+	base := realTemp(t)
+	home := filepath.Join(base, "home")
+	dot := filepath.Join(home, "src", "dotfiles")
+	store := filepath.Join(home, "store")
+	for _, d := range []string{dot, filepath.Join(store, "nvim"), filepath.Join(home, ".config"), filepath.Join(home, "src", "app")} {
+		mustMkdir(t, d)
+	}
+	// 途中のリンクは相対パスで書く（相対のリンクも解決できること）
+	if err := os.Symlink(filepath.Join("..", "..", "store", "nvim"), filepath.Join(dot, "nvim")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dot, "nvim"), filepath.Join(home, ".config", "nvim")); err != nil {
+		t.Fatal(err)
+	}
+	for _, root := range []string{dot, store, filepath.Join(home, "src")} {
+		if err := CheckSafe(root, home); err == nil || !strings.Contains(err.Error(), "秘密情報を含む場所") {
+			t.Errorf("CheckSafe(%q) = %v", root, err)
+		}
+	}
+	if err := CheckSafe(filepath.Join(home, "src", "app"), home); err != nil {
+		t.Errorf("app = %v", err)
+	}
+}

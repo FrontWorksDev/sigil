@@ -205,7 +205,9 @@ func TestResolveMountsRejectsBadRoot(t *testing.T) {
 	// 危険な場所なら、直すのは全体設定なので、プロジェクト向けの案内（実行する場所）を出さない
 	_, err := e.resolve([]string{"~/src/lib"}, "~/")
 	if err == nil || !strings.Contains(err.Error(), "ro_root には、他人のコードに見せてよいリポジトリの置き場") ||
-		strings.Contains(err.Error(), "プロジェクトのフォルダで実行") {
+		strings.Contains(err.Error(), "プロジェクトのフォルダで実行") ||
+		// ~/src は、dotfiles が ~/src にあると拒否される値なので、例に出さない（設計書 23 章、/code-review）
+		strings.Contains(err.Error(), "例: ~/src") || !strings.Contains(err.Error(), "dotfiles") {
 		t.Errorf("ro_root ~/ → %v", err)
 	}
 }

@@ -70,7 +70,7 @@ func ResolveMounts(in MountInput) ([]Mount, error) {
 		}
 		if err := CheckSafe(p, home, in.Extra...); err != nil {
 			// CheckSafe の文面はプロジェクト向けの言い回しを含まない。直すのは全体設定なので、そう案内する
-			return nil, fmt.Errorf("%s:%d: ro_root %w。ro_root には、他人のコードに見せてよいリポジトリの置き場（例: ~/src）を書いてください", in.GlobalPath, r.Line, err)
+			return nil, fmt.Errorf("%s:%d: ro_root %w。ro_root には、他人のコードに見せてよいリポジトリの置き場だけを、dotfiles などの秘密を含むフォルダが入らない範囲で書いてください", in.GlobalPath, r.Line, err)
 		}
 		roots = append(roots, p)
 		// 書かれたまま（展開のみ）の形も、文字列での先の確かめに使う（ホームがシンボリックリンクのときなど）

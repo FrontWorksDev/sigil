@@ -27,6 +27,11 @@ func ProjectVolumes(container string) []Volume {
 		// ~/.claude（CLAUDE_CONFIG_DIR）。共有すると、hooks やプラグインでほかのプロジェクトの Claude Code の中で
 		// コードを実行でき、会話の履歴も読めた（22 章）
 		{container + "-claude", containerHome + "/.claude"},
+		// Neovim のデータ（プラグイン本体、mason が入れた LSP などの実行ファイル、lazy-rocks や treesitter の .so）と
+		// 状態（shada・undo・swap）。共有すると、プラグインなどを書き換えてほかのプロジェクトの Neovim の中で
+		// コードを実行でき、ほかのプロジェクトで編集した内容も読めた（23 章）
+		{container + "-nvim-data", containerHome + "/.local/share/nvim"},
+		{container + "-nvim-state", containerHome + "/.local/state/nvim"},
 	}
 }
 

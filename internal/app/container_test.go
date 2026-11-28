@@ -96,7 +96,7 @@ func TestCommandSelection(t *testing.T) {
 
 func TestExistingRunningIsReused(t *testing.T) {
 	e := newEnv(t)
-	e.container("running", "4")
+	e.container("running", curLayout)
 	if code := e.run(); code != 0 {
 		t.Fatal(e.stderr.String())
 	}
@@ -108,7 +108,7 @@ func TestExistingRunningIsReused(t *testing.T) {
 
 func TestExistingStoppedIsStarted(t *testing.T) {
 	e := newEnv(t)
-	e.container("exited", "4")
+	e.container("exited", curLayout)
 	if code := e.run(); code != 0 {
 		t.Fatal(e.stderr.String())
 	}
@@ -721,7 +721,7 @@ func TestConcurrentCreateUsesContainerFromOtherPane(t *testing.T) {
 	created := false
 	e.runner.onFunc("docker ps -a --filter name=", func() (string, error) {
 		if created {
-			return e.name() + "\trunning\t4\n", nil
+			return e.name() + "\trunning\t" + curLayout + "\n", nil
 		}
 		return "", nil
 	})
@@ -795,7 +795,7 @@ func TestInnerSkipsApprovalAndOp(t *testing.T) {
 
 func TestExistingContainerSkipsConfigAndApproval(t *testing.T) {
 	e := newEnv(t)
-	e.container("running", "4")
+	e.container("running", curLayout)
 	e.opPath = "/opt/bin/op"
 	e.write(".sigil", "env FOO\n")
 	e.write(".env", "FOO=op://v/i/f\n")
@@ -969,6 +969,8 @@ func TestCreatePreparesVolumesBeforeRun(t *testing.T) {
 		{"volume", "create", "--label", "sigil.project=" + e.proj, n + "-go"},
 		{"volume", "create", "--label", "sigil.project=" + e.proj, n + "-cargo"},
 		{"volume", "create", "--label", "sigil.project=" + e.proj, n + "-claude"},
+		{"volume", "create", "--label", "sigil.project=" + e.proj, n + "-nvim-data"},
+		{"volume", "create", "--label", "sigil.project=" + e.proj, n + "-nvim-state"},
 	}
 	if !reflect.DeepEqual(creates, want) {
 		t.Errorf("create =\n%v\nwant\n%v", creates, want)
@@ -1001,5 +1003,26 @@ func TestVolumeCheckDockerDownStopsBeforeRun(t *testing.T) {
 	}
 	if !strings.Contains(e.stderr.String(), "docker に接続できません") {
 		t.Errorf("stderr = %s", e.stderr.String())
+	}
+}
+
+// ラベルのない <コンテナ名>-nvim-data があれば、コンテナを作らない（設計書 23 章）。
+func TestEnsureForeignNvimVolumeStopsRun(t *testing.T) {
+	e := newEnv(t)
+	n := e.name()
+	for _, v := range []string{n + "-cache", n + "-go", n + "-cargo", n + "-claude"} {
+		e.volume(v, e.proj)
+	}
+	e.runner.on("docker volume ls --filter name="+n+"-nvim-data ", n+"-nvim-data\n", nil)
+	e.runner.on("docker volume inspect --format {{json .Labels}} "+n+"-nvim-data", "null\n", nil)
+	if code := e.run(); code != 1 {
+		t.Fatalf("code = %d", code)
+	}
+	if len(e.runner.find("docker run")) != 0 {
+		t.Error("ラベルのないボリュームでコンテナを作った")
+	}
+	out := e.stderr.String()
+	if !strings.Contains(out, "領域の残響が別のものと混ざっています") || !strings.Contains(out, n+"-nvim-data") {
+		t.Errorf("stderr = %s", out)
 	}
 }

@@ -561,9 +561,9 @@ func ensureContainer(d Deps, u *ui.UI, client docker.Client, p project.Project, 
 	if err := client.EnsureVolumes(p.ContainerName, p.Root); err != nil {
 		var fe *docker.ForeignVolumeError
 		if errors.As(err, &fe) {
-			return false, loref("領域の残響が別のものと混ざっています",
-				"ボリューム %s は、このプロジェクトのために sigil が作ったものではありません。中身を確かめてから docker volume rm で消してください",
-				ui.EscapeLine(fe.Name))
+			// 文は docker.ForeignVolumeError の 1 か所に置き、表示する名前だけをエスケープする
+			return false, loref("領域の残響が別のものと混ざっています", "%s",
+				(&docker.ForeignVolumeError{Name: ui.EscapeLine(fe.Name)}).Error())
 		}
 		return false, lore("領域の様子を確かめられません", err)
 	}

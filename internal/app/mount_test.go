@@ -181,7 +181,7 @@ func stoppedWithMount(t *testing.T, e *testEnv) string {
 	}
 	e.container("exited", docker.LayoutVersion)
 	label := docker.EncodeReadOnly([]project.Mount{{Host: lib, Container: "/workspace/lib"}})
-	labels, _ := json.Marshal(map[string]string{docker.LayoutLabel: "2", docker.ReadOnlyLabel: label})
+	labels, _ := json.Marshal(map[string]string{docker.LayoutLabel: docker.LayoutVersion, docker.ReadOnlyLabel: label})
 	e.runner.on("docker container inspect", string(labels)+"\n", nil)
 	return lib
 }

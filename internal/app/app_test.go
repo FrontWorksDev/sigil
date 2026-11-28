@@ -97,7 +97,7 @@ func TestLs(t *testing.T) {
 
 func TestStopRemovesContainer(t *testing.T) {
 	e := newEnv(t)
-	e.container("running", "4")
+	e.container("running", curLayout)
 	if code := e.run("stop"); code != 0 {
 		t.Fatalf("code = %d, stderr = %s", code, e.stderr.String())
 	}
@@ -146,7 +146,7 @@ func TestDangerousPathNeverCallsDocker(t *testing.T) {
 // sigil stop はボリュームを消さず、残っていることと消し方を知らせる（設計書 21 章）。
 func TestStopKeepsVolumes(t *testing.T) {
 	e := newEnv(t)
-	e.container("running", "4")
+	e.container("running", curLayout)
 	e.runner.on("docker volume ls", e.name()+"-cache\n", nil)
 	if code := e.run("stop"); code != 0 {
 		t.Fatalf("code = %d, stderr = %s", code, e.stderr.String())
@@ -161,7 +161,7 @@ func TestStopKeepsVolumes(t *testing.T) {
 
 func TestStopNoVolumesNoHint(t *testing.T) {
 	e := newEnv(t)
-	e.container("running", "4")
+	e.container("running", curLayout)
 	if code := e.run("stop"); code != 0 {
 		t.Fatalf("code = %d", code)
 	}
@@ -186,7 +186,7 @@ func TestStopMissingContainerWithVolumes(t *testing.T) {
 // ボリュームを確かめられなくても、コンテナは消せているので成功のまま、案内も出さない。
 func TestStopVolumeCheckFailureIsQuiet(t *testing.T) {
 	e := newEnv(t)
-	e.container("running", "4")
+	e.container("running", curLayout)
 	e.runner.on("docker volume ls", "", errors.New("exit status 1"))
 	if code := e.run("stop"); code != 0 {
 		t.Fatalf("code = %d, stderr = %s", code, e.stderr.String())
@@ -199,7 +199,7 @@ func TestStopVolumeCheckFailureIsQuiet(t *testing.T) {
 // ラベルの違うボリュームしかなければ、purge で消せないので案内しない。
 func TestStopForeignVolumeNoHint(t *testing.T) {
 	e := newEnv(t)
-	e.container("running", "4")
+	e.container("running", curLayout)
 	e.runner.on("docker volume ls", e.name()+"-cache\n", nil)
 	e.runner.on("docker volume inspect", labelsJSON("/other"), nil)
 	if code := e.run("stop"); code != 0 {
@@ -212,7 +212,7 @@ func TestStopForeignVolumeNoHint(t *testing.T) {
 
 func TestStopRemoveFailure(t *testing.T) {
 	e := newEnv(t)
-	e.container("running", "4")
+	e.container("running", curLayout)
 	e.runner.on("docker rm -f", "", errors.New("exit status 1"))
 	if code := e.run("stop"); code != 1 {
 		t.Fatalf("code = %d", code)
@@ -241,5 +241,18 @@ func TestRelativeXDGIgnored(t *testing.T) {
 		if slices.Contains(args, "LEAK") || !slices.Contains(args, "HOMECFG") {
 			t.Errorf("XDG_CONFIG_HOME=%q: run = %v", v, args)
 		}
+	}
+}
+
+// Neovim のボリュームだけが残っていても、sigil stop は案内を出す（設計書 23 章）。
+func TestStopHintsNvimOnly(t *testing.T) {
+	e := newEnv(t)
+	e.container("running", curLayout)
+	e.volume(e.name()+"-nvim-state", e.proj)
+	if code := e.run("stop"); code != 0 {
+		t.Fatalf("code = %d, stderr = %s", code, e.stderr.String())
+	}
+	if !strings.Contains(e.stderr.String(), "sigil purge") {
+		t.Errorf("stderr = %s", e.stderr.String())
 	}
 }

@@ -479,7 +479,7 @@ func TestCommitHooksInContainer(t *testing.T) {
 	c.hook(".husky/_/commit-msg")
 	c.git("config", "core.hooksPath", ".husky/_")
 	c.commitAll("add hooks")
-	c.container("running", "4")
+	c.container("running", curLayout)
 	c.cmd.hooks["commit-msg"] = func(stdin string, extra []string, stdout, stderr io.Writer) error {
 		if stdin != "fix: a\n" {
 			t.Errorf("commit-msg の標準入力 = %q", stdin)
@@ -524,7 +524,7 @@ func TestCommitHooksInContainer(t *testing.T) {
 func TestCommitHookFails(t *testing.T) {
 	c := newCommitEnv(t)
 	c.hook(".git/hooks/pre-commit")
-	c.container("running", "4")
+	c.container("running", curLayout)
 	c.cmd.hooks["pre-commit"] = func(_ string, _ []string, _, stderr io.Writer) error {
 		io.WriteString(stderr, "lint\x1b[31m")
 		return errors.New("exit status 1")
@@ -652,7 +652,7 @@ func TestCommitPushFlow(t *testing.T) {
 	bare := c.withUpstream()
 	old := c.head()
 	c.hook(".git/hooks/pre-push")
-	c.container("running", "4")
+	c.container("running", curLayout)
 	c.write("a.txt", "two\n")
 	c.write(gitcommit.MessageFile, "fix: a\n")
 	c.tty = "y\ny\n"
@@ -689,7 +689,7 @@ func TestCommitPushHookFails(t *testing.T) {
 	bare := c.withUpstream()
 	old := c.head()
 	c.hook(".git/hooks/pre-push")
-	c.container("running", "4")
+	c.container("running", curLayout)
 	c.cmd.hooks["pre-push"] = func(_ string, _ []string, _, stderr io.Writer) error {
 		io.WriteString(stderr, "tests failed")
 		return errors.New("exit status 1")
@@ -790,7 +790,7 @@ func TestCommitHooksFancy(t *testing.T) {
 		c.fancy()
 		c.hook(".git/hooks/pre-commit")
 		c.hook(".git/hooks/commit-msg")
-		c.container("running", "4")
+		c.container("running", curLayout)
 		if fail {
 			c.cmd.hooks["commit-msg"] = func(_ string, _ []string, _, stderr io.Writer) error {
 				io.WriteString(stderr, "bad\x1b[2Jmsg")
@@ -872,7 +872,7 @@ func TestCommitPushURLRedacted(t *testing.T) {
 	c.git("config", "branch.main.remote", "origin")
 	c.git("config", "branch.main.merge", "refs/heads/main")
 	c.hook(".git/hooks/pre-push")
-	c.container("running", "4")
+	c.container("running", curLayout)
 	// pre-push を失敗させ、本物の push には進ませない
 	c.cmd.hooks["pre-push"] = func(_ string, _ []string, _, _ io.Writer) error { return errors.New("exit status 1") }
 	c.write("a.txt", "two\n")
@@ -1012,7 +1012,7 @@ func TestCommitPathLiteral(t *testing.T) {
 func TestCommitHookPathspecLiteral(t *testing.T) {
 	c := newCommitEnv(t)
 	c.hook(".git/hooks/pre-commit")
-	c.container("running", "4")
+	c.container("running", curLayout)
 	c.write("a[b].txt", "lit\n")
 	c.write(gitcommit.MessageFile, "fix: lit\n")
 	c.tty = "y\n"
@@ -1033,7 +1033,7 @@ func TestCommitPushesSealedCommit(t *testing.T) {
 	c := newCommitEnv(t)
 	bare := c.withUpstream()
 	c.hook(".git/hooks/pre-push")
-	c.container("running", "4")
+	c.container("running", curLayout)
 	var sealed string
 	c.cmd.hooks["pre-push"] = func(stdin string, _ []string, _, _ io.Writer) error {
 		sealed = c.head()
@@ -1067,7 +1067,7 @@ func TestCommitMessageFileIgnoredOrNot(t *testing.T) {
 		t.Run(fmt.Sprintf("ignore=%v", ignore), func(t *testing.T) {
 			c := newCommitEnvWith(t, ignore)
 			c.hook(".git/hooks/pre-commit")
-			c.container("running", "4")
+			c.container("running", curLayout)
 			c.write("b.txt", "b\n")
 			c.write(gitcommit.MessageFile, "feat: b\n")
 			c.tty = "y\n"

@@ -137,10 +137,22 @@ func realSys() *sys {
 	}
 }
 
+// noHomeTools は、版を問い合わせるときに HOME を渡さないコマンド。HOME の下の設定から、
+// 書き込める場所のコードを実行してしまうため（yarn 1 は ~/.yarnrc の yarn-path の JS を実行する。
+// pnpm も ~/.npmrc や ~/.config/pnpm/rc を読む）。HOME はコンテナごとの場所で、同じプロジェクトの
+// コードが書けるので、点検の結果（版の行）を偽れた。
+var noHomeTools = map[string]bool{"yarn": true, "pnpm": true}
+
+// noHome は、noHomeTools に渡す HOME。存在しない場所なので、設定は何も読まれない。
+const noHome = "/nonexistent"
+
 // toolEnv は、版を問い合わせるコマンドに渡す環境変数。トークンなどの秘密は渡さない。
 // PATH はイメージの場所だけにし、GOTOOLCHAIN=local で go に toolchain を取りに行かせない。
-func toolEnv() []string {
+func toolEnv(name string) []string {
 	home := os.Getenv("HOME")
+	if noHomeTools[name] {
+		home = noHome
+	}
 	return []string{
 		"PATH=/usr/local/bin:/usr/local/go/bin:/usr/local/cargo/bin:/usr/bin:/bin",
 		"HOME=" + home,
@@ -184,7 +196,7 @@ func toolVersion(path, name string) string {
 	cmd.Args[0] = name
 	// 作業フォルダはプロジェクトではなく / にする（go.mod の toolchain や .npmrc を読ませない）
 	cmd.Dir = "/"
-	cmd.Env = toolEnv()
+	cmd.Env = toolEnv(name)
 	cmd.WaitDelay = time.Second
 	var out limitedBuffer
 	cmd.Stdout = &out

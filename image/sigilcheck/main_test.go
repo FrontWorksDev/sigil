@@ -83,6 +83,22 @@ echo second line
 	}
 }
 
+// yarn・pnpm には HOME を渡さない（~/.yarnrc の yarn-path などで、書き込める場所のコードを実行させないため）
+func TestToolVersionNoHome(t *testing.T) {
+	t.Setenv("HOME", "/home/test")
+	p := writeScript(t, `echo "home=$HOME"
+`)
+	for _, name := range []string{"yarn", "pnpm"} {
+		if got := toolVersion(p, name); got != "home=/nonexistent" {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+	// ほかのツールには今までどおり HOME を渡す
+	if got := toolVersion(p, "npm"); got != "home=/home/test" {
+		t.Errorf("npm: %q", got)
+	}
+}
+
 func TestToolVersionArgsPerTool(t *testing.T) {
 	p := writeScript(t, `echo "out $*"; echo "err $*" >&2
 `)

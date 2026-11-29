@@ -162,36 +162,49 @@ const (
 	// configLinkDepth は、~/.config の中のリンクを探す深さ。stow でファイルごとにリンクした
 	// ~/.config/nvim/lua/plugins/x.lua（深さ 4）が収まるようにする
 	configLinkDepth = 4
-	// sensitiveLinkBudget は、リンクを探すときに見る項目の数の上限。入るたびに走るので、大きなフォルダで遅くしない。
-	// 上限を超えた先のリンクは見ない（判定を足すための確かめなので、見なければ今までと同じになるだけ）
-	sensitiveLinkBudget = 5000
 )
 
+// sensitiveLinkBudget は、守る場所の中を深く探すときに見る項目の数の上限。入るたびに走るので、大きなフォルダで遅くしない。
+// 直下の項目はこの上限に数えず、必ず見る（上限を超えた先の深いリンクだけを見ない）。テストで小さくするため変数にする
+var sensitiveLinkBudget = 5000
+
 // sensitiveLinks は、ホームの下の守る場所（sensitiveInHome）の中にあるリンクと、その実体・途中のリンクの場所を返す。
-// ~/.config は configLinkDepth まで、ほかは直下だけを見る（~/Library は大きく、深く見ると遅いため）。
-// 探すときにリンクはたどらない。読めないもの（権限がない、壊れたリンク）は飛ばす。判定を足すための確かめで、
-// 関係のない壊れたリンクで sigil を使えなくしないため。
+// 直下の項目は上限なしに必ず見る。そのあと ~/.config だけを configLinkDepth まで、上限
+// （sensitiveLinkBudget）の中で深く見る（~/Library は大きく、深く見ると遅いため直下だけ）。
+// 上限を直下にも数えると、前のほうの大きなフォルダ（gcloud のログなど）で使い切り、後ろの ~/.config/nvim の
+// リンクを見落とす（セキュリティレビュー）。探すときにリンクはたどらない。読めないもの（権限がない、壊れたリンク）は
+// 飛ばす。判定を足すための確かめで、関係のない壊れたリンクで sigil を使えなくしないため。
 func sensitiveLinks(home string) []linkedPlace {
 	var out []linkedPlace
-	budget := sensitiveLinkBudget
+	type deep struct{ dir, shown string }
+	var later []deep
 	for _, name := range sensitiveInHome {
 		dir := filepath.Join(home, name)
 		if r, err := filepath.EvalSymlinks(dir); err == nil {
 			dir = r
 		}
-		depth := 0
-		if name == ".config" {
-			depth = configLinkDepth - 1
+		// 途中で読めなくなっても、読めた分は確かめる（読めた分を捨てると、そこにある dotfiles のリンクを見落とす）
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			p, s := filepath.Join(dir, e.Name()), filepath.Join(home, name, e.Name())
+			switch {
+			case e.Type()&fs.ModeSymlink != 0:
+				out = append(out, linkChain(p, s)...)
+			case e.IsDir() && name == ".config":
+				later = append(later, deep{p, s})
+			}
 		}
-		collectLinks(dir, filepath.Join(home, name), depth, &budget, &out)
+	}
+	budget := sensitiveLinkBudget
+	for _, d := range later {
+		collectLinks(d.dir, d.shown, configLinkDepth-2, &budget, &out)
 	}
 	return out
 }
 
-// collectLinks は dir の中のリンクを集める。shown はエラーに出す、ホームから書いた形のパス。
+// collectLinks は dir の中のリンクを、上限 budget の中で集める。shown はエラーに出す、ホームから書いた形のパス。
 // depth が残っていれば、実体のフォルダ（リンクではないもの）にだけ降りる。
 func collectLinks(dir, shown string, depth int, budget *int, out *[]linkedPlace) {
-	// 途中で読めなくなっても、読めた分は確かめる（読めた分を捨てると、そこにある dotfiles のリンクを見落とす）
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
 		if *budget <= 0 {
@@ -208,36 +221,48 @@ func collectLinks(dir, shown string, depth int, budget *int, out *[]linkedPlace)
 	}
 }
 
-// linkChain は、リンク p を 1 段ずつたどり、途中のリンクの場所と、最後の実体を返す（link は shown）。
-// 最後の実体だけを守ると、途中のリンク（~/src/dotfiles/nvim -> ~/store/nvim など）が開けるフォルダにあれば、
-// そこのコードに張り替えられてしまう。p がリンクでなければ、その実体だけを返す。
+// linkChain は、p をパスの要素ごとに 1 つずつ解決し、途中で出会ったリンクの場所をすべてと、最後の実体を返す
+// （link は shown）。最後の実体だけを守ると、途中のリンク（~/src/dotfiles/nvim -> ~/store/nvim や、パスの途中の
+// フォルダのリンク ~/src/dotfiles/linkdir -> ~/store）が開けるフォルダにあれば、そこのコードに張り替えられてしまう
+// （/code-review、セキュリティレビュー）。リンクの場所は、解決済みの親の下の形にし、root（解決済み）と比べられるようにする。
+// 先がなくなっても、それまでに出会ったリンクの場所は返す（守る場所が増えるだけなので安全側）。
 func linkChain(p, shown string) []linkedPlace {
 	var out []linkedPlace
-	cur := p
-	for range 40 { // 循環するリンクで止まらなくならないように
-		t, err := os.Readlink(cur)
+	rest := splitPath(filepath.Clean(p))
+	cur := "/"
+	for hops := 0; len(rest) > 0; {
+		c := rest[0]
+		rest = rest[1:]
+		switch c {
+		case "", ".":
+			continue
+		case "..":
+			cur = filepath.Dir(cur)
+			continue
+		}
+		next := filepath.Join(cur, c)
+		fi, err := os.Lstat(next)
 		if err != nil {
-			break
+			return out
 		}
-		if !filepath.IsAbs(t) {
-			t = filepath.Join(filepath.Dir(cur), t)
+		if fi.Mode()&fs.ModeSymlink == 0 {
+			cur = next
+			continue
 		}
-		fi, err := os.Lstat(t)
-		if err != nil || fi.Mode()&fs.ModeSymlink == 0 {
-			break
+		if hops++; hops > 40 { // 循環するリンクで止まらなくならないように
+			return out
 		}
-		// 途中のリンクの場所。親のフォルダはリンクを解決した形にし、root（解決済み）と比べられるようにする
-		loc := t
-		if d, err := filepath.EvalSymlinks(filepath.Dir(t)); err == nil {
-			loc = filepath.Join(d, filepath.Base(t))
+		out = append(out, linkedPlace{next, shown})
+		t, err := os.Readlink(next)
+		if err != nil {
+			return out
 		}
-		out = append(out, linkedPlace{loc, shown})
-		cur = t
+		if filepath.IsAbs(t) {
+			cur = "/"
+		}
+		rest = append(splitPath(t), rest...)
 	}
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		out = append(out, linkedPlace{r, shown})
-	}
-	return out
+	return append(out, linkedPlace{cur, shown})
 }
 
 // checkNoNestedRepos は、git リポジトリではないフォルダの直下に、別の git リポジトリがないかを確かめる。

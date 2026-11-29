@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -387,6 +388,54 @@ func TestCheckSafeProtectsIntermediateLinks(t *testing.T) {
 		if err := CheckSafe(root, home); err == nil || !strings.Contains(err.Error(), "秘密情報を含む場所") {
 			t.Errorf("CheckSafe(%q) = %v", root, err)
 		}
+	}
+	if err := CheckSafe(filepath.Join(home, "src", "app"), home); err != nil {
+		t.Errorf("app = %v", err)
+	}
+}
+
+// 深く探すときの上限を使い切っても、守る場所の直下のリンクは必ず確かめる（セキュリティレビュー）。
+// ~/.config の前のほうに大きなフォルダ（gcloud のログなど）があっても、後ろの nvim のリンクを見落とさない。
+func TestCheckSafeDirectLinksIgnoreBudget(t *testing.T) {
+	old := sensitiveLinkBudget
+	sensitiveLinkBudget = 3
+	t.Cleanup(func() { sensitiveLinkBudget = old })
+	base := realTemp(t)
+	home := filepath.Join(base, "home")
+	dot := filepath.Join(home, "src", "dotfiles")
+	big := filepath.Join(home, ".config", "aaa")
+	for _, d := range []string{filepath.Join(dot, "nvim"), big} {
+		mustMkdir(t, d)
+	}
+	for i := range 10 {
+		mustMkdir(t, filepath.Join(big, strconv.Itoa(i)))
+	}
+	if err := os.Symlink(filepath.Join(dot, "nvim"), filepath.Join(home, ".config", "zzz")); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckSafe(dot, home); err == nil || !strings.Contains(err.Error(), "秘密情報を含む場所") {
+		t.Errorf("CheckSafe = %v", err)
+	}
+}
+
+// リンクの先のパスの途中のフォルダがリンク（~/src/dotfiles/linkdir -> ~/store）でも、そのリンクの場所を守る。
+// 守らないと、~/src/dotfiles を開いたコードが linkdir を張り替え、Neovim の設定を差し替えられる（セキュリティレビュー）。
+func TestCheckSafeProtectsLinksInTargetPath(t *testing.T) {
+	base := realTemp(t)
+	home := filepath.Join(base, "home")
+	dot := filepath.Join(home, "src", "dotfiles")
+	store := filepath.Join(home, "store")
+	for _, d := range []string{dot, filepath.Join(store, "nvim"), filepath.Join(home, ".config"), filepath.Join(home, "src", "app")} {
+		mustMkdir(t, d)
+	}
+	if err := os.Symlink(store, filepath.Join(dot, "linkdir")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dot, "linkdir", "nvim"), filepath.Join(home, ".config", "nvim")); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckSafe(dot, home); err == nil || !strings.Contains(err.Error(), "秘密情報を含む場所") {
+		t.Errorf("CheckSafe(dot) = %v", err)
 	}
 	if err := CheckSafe(filepath.Join(home, "src", "app"), home); err != nil {
 		t.Errorf("app = %v", err)

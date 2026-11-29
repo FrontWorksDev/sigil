@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -284,5 +285,203 @@ func TestResolveKeepsTrailingSpaceInGitTop(t *testing.T) {
 	}
 	if p.Root != spaced {
 		t.Errorf("Root = %q, want %q", p.Root, spaced)
+	}
+}
+
+// ~/.config は実体のフォルダで、その中の nvim だけが dotfiles へのリンクの場合（設計書 23 章）。
+// リンクの実体とその親をプロジェクトとして開くと、そこのコードがホストと全コンテナの Neovim の設定を
+// 書き換えられるので、秘密情報を含む場所として拒否する。
+func TestCheckSafeFollowsSymlinksInsideSensitiveDirs(t *testing.T) {
+	base := realTemp(t)
+	home := filepath.Join(base, "home")
+	dot := filepath.Join(home, "src", "dotfiles")
+	for _, d := range []string{filepath.Join(dot, "nvim"), filepath.Join(home, "src", "app"), filepath.Join(home, ".config")} {
+		mustMkdir(t, d)
+	}
+	if err := os.Symlink(filepath.Join(dot, "nvim"), filepath.Join(home, ".config", "nvim")); err != nil {
+		t.Fatal(err)
+	}
+	// 壊れたリンクは飛ばす（ほかの判定を止めない）
+	if err := os.Symlink(filepath.Join(home, "nowhere"), filepath.Join(home, ".config", "broken")); err != nil {
+		t.Fatal(err)
+	}
+	for _, root := range []string{dot, filepath.Join(home, "src"), filepath.Join(dot, "nvim")} {
+		if err := CheckSafe(root, home); err == nil || !strings.Contains(err.Error(), "秘密情報を含む場所") {
+			t.Errorf("CheckSafe(%q) = %v", root, err)
+		}
+	}
+	if err := CheckSafe(filepath.Join(home, "src", "app"), home); err != nil {
+		t.Errorf("app = %v", err)
+	}
+}
+
+// 守る場所の中のリンクで拒否したときは、どのリンクのせいかをエラーに出す（設計書 23 章、コードレビュー）。
+// ~/.config/x -> ~ のような広いリンクでは、すべてのプロジェクトが拒否されるので、直す場所が分からないと困る。
+func TestCheckSafeNamesLinkInsideSensitiveDir(t *testing.T) {
+	base := realTemp(t)
+	home := filepath.Join(base, "home")
+	dot := filepath.Join(home, "src", "dotfiles")
+	for _, d := range []string{filepath.Join(dot, "nvim"), filepath.Join(home, "src", "app"), filepath.Join(home, ".config")} {
+		mustMkdir(t, d)
+	}
+	nvimLink := filepath.Join(home, ".config", "nvim")
+	if err := os.Symlink(filepath.Join(dot, "nvim"), nvimLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckSafe(dot, home); err == nil || !strings.Contains(err.Error(), nvimLink) {
+		t.Errorf("dotfiles: %v", err)
+	}
+	wide := filepath.Join(home, ".config", "src")
+	if err := os.Symlink(filepath.Join(home, "src"), wide); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckSafe(filepath.Join(home, "src", "app"), home); err == nil || !strings.Contains(err.Error(), wide) {
+		t.Errorf("広いリンク: %v", err)
+	}
+}
+
+// stow などでファイルごとにリンクしている場合（~/.config/nvim は実体のフォルダで、中の init.lua が dotfiles への
+// リンク）も、dotfiles を守る場所にする（設計書 23 章、/code-review）。
+func TestCheckSafeFollowsPerFileLinksInConfig(t *testing.T) {
+	base := realTemp(t)
+	home := filepath.Join(base, "home")
+	dot := filepath.Join(home, "src", "dotfiles")
+	for _, d := range []string{filepath.Join(dot, "nvim", "lua"), filepath.Join(home, ".config", "nvim", "lua"), filepath.Join(home, "src", "app")} {
+		mustMkdir(t, d)
+	}
+	if err := os.WriteFile(filepath.Join(dot, "nvim", "lua", "x.lua"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(home, ".config", "nvim", "lua", "x.lua")
+	if err := os.Symlink(filepath.Join(dot, "nvim", "lua", "x.lua"), link); err != nil {
+		t.Fatal(err)
+	}
+	for _, root := range []string{dot, filepath.Join(home, "src")} {
+		err := CheckSafe(root, home)
+		if err == nil || !strings.Contains(err.Error(), "、"+link+" のリンクの先") {
+			t.Errorf("CheckSafe(%q) = %v", root, err)
+		}
+	}
+	if err := CheckSafe(filepath.Join(home, "src", "app"), home); err != nil {
+		t.Errorf("app = %v", err)
+	}
+}
+
+// リンクが数珠つなぎ（~/.config/nvim -> ~/src/dotfiles/nvim -> ~/store/nvim）のとき、途中のリンクの場所も守る。
+// 守らないと、~/src/dotfiles を開いたコードが途中のリンクを張り替え、ホストと全コンテナの Neovim の設定を差し替えられる。
+func TestCheckSafeProtectsIntermediateLinks(t *testing.T) {
+	base := realTemp(t)
+	home := filepath.Join(base, "home")
+	dot := filepath.Join(home, "src", "dotfiles")
+	store := filepath.Join(home, "store")
+	for _, d := range []string{dot, filepath.Join(store, "nvim"), filepath.Join(home, ".config"), filepath.Join(home, "src", "app")} {
+		mustMkdir(t, d)
+	}
+	// 途中のリンクは相対パスで書く（相対のリンクも解決できること）
+	if err := os.Symlink(filepath.Join("..", "..", "store", "nvim"), filepath.Join(dot, "nvim")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dot, "nvim"), filepath.Join(home, ".config", "nvim")); err != nil {
+		t.Fatal(err)
+	}
+	for _, root := range []string{dot, store, filepath.Join(home, "src")} {
+		if err := CheckSafe(root, home); err == nil || !strings.Contains(err.Error(), "秘密情報を含む場所") {
+			t.Errorf("CheckSafe(%q) = %v", root, err)
+		}
+	}
+	if err := CheckSafe(filepath.Join(home, "src", "app"), home); err != nil {
+		t.Errorf("app = %v", err)
+	}
+}
+
+// 深く探すときの上限を使い切っても、守る場所の直下のリンクは必ず確かめる（セキュリティレビュー）。
+// ~/.config の前のほうに大きなフォルダ（gcloud のログなど）があっても、後ろの nvim のリンクを見落とさない。
+func TestCheckSafeDirectLinksIgnoreBudget(t *testing.T) {
+	old := sensitiveLinkBudget
+	sensitiveLinkBudget = 3
+	t.Cleanup(func() { sensitiveLinkBudget = old })
+	base := realTemp(t)
+	home := filepath.Join(base, "home")
+	dot := filepath.Join(home, "src", "dotfiles")
+	big := filepath.Join(home, ".config", "aaa")
+	for _, d := range []string{filepath.Join(dot, "nvim"), big} {
+		mustMkdir(t, d)
+	}
+	for i := range 10 {
+		mustMkdir(t, filepath.Join(big, strconv.Itoa(i)))
+	}
+	if err := os.Symlink(filepath.Join(dot, "nvim"), filepath.Join(home, ".config", "zzz")); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckSafe(dot, home); err == nil || !strings.Contains(err.Error(), "秘密情報を含む場所") {
+		t.Errorf("CheckSafe = %v", err)
+	}
+}
+
+// リンクの先のパスの途中のフォルダがリンク（~/src/dotfiles/linkdir -> ~/store）でも、そのリンクの場所を守る。
+// 守らないと、~/src/dotfiles を開いたコードが linkdir を張り替え、Neovim の設定を差し替えられる（セキュリティレビュー）。
+func TestCheckSafeProtectsLinksInTargetPath(t *testing.T) {
+	base := realTemp(t)
+	home := filepath.Join(base, "home")
+	dot := filepath.Join(home, "src", "dotfiles")
+	store := filepath.Join(home, "store")
+	for _, d := range []string{dot, filepath.Join(store, "nvim"), filepath.Join(home, ".config"), filepath.Join(home, "src", "app")} {
+		mustMkdir(t, d)
+	}
+	if err := os.Symlink(store, filepath.Join(dot, "linkdir")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dot, "linkdir", "nvim"), filepath.Join(home, ".config", "nvim")); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckSafe(dot, home); err == nil || !strings.Contains(err.Error(), "秘密情報を含む場所") {
+		t.Errorf("CheckSafe(dot) = %v", err)
+	}
+	if err := CheckSafe(filepath.Join(home, "src", "app"), home); err != nil {
+		t.Errorf("app = %v", err)
+	}
+}
+
+// リンクの先がまだない（~/.config/nvim -> ~/src/dotfiles/nvim で、nvim がない）ときも、その場所を守る。
+// 守らないと、~/src/dotfiles を開いたコードが nvim を作り、ホストの Neovim に読ませられる（セキュリティレビュー）。
+func TestCheckSafeProtectsDanglingLinkTarget(t *testing.T) {
+	base := realTemp(t)
+	home := filepath.Join(base, "home")
+	dot := filepath.Join(home, "src", "dotfiles")
+	for _, d := range []string{dot, filepath.Join(home, ".config"), filepath.Join(home, "src", "app")} {
+		mustMkdir(t, d)
+	}
+	if err := os.Symlink(filepath.Join(dot, "nvim"), filepath.Join(home, ".config", "nvim")); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckSafe(dot, home); err == nil || !strings.Contains(err.Error(), "秘密情報を含む場所") {
+		t.Errorf("CheckSafe(dot) = %v", err)
+	}
+	if err := CheckSafe(filepath.Join(home, "src", "app"), home); err != nil {
+		t.Errorf("app = %v", err)
+	}
+}
+
+// 深く探すときの上限は ~/.config の直下のフォルダごとに数える。前のほうの大きなフォルダで使い切って、
+// ほかのフォルダの中のリンク（stow でファイルごとにリンクした nvim）を見落とさない（セキュリティレビュー）。
+func TestCheckSafeBudgetPerConfigFolder(t *testing.T) {
+	old := sensitiveLinkBudget
+	sensitiveLinkBudget = 3
+	t.Cleanup(func() { sensitiveLinkBudget = old })
+	base := realTemp(t)
+	home := filepath.Join(base, "home")
+	dot := filepath.Join(home, "src", "dotfiles")
+	big := filepath.Join(home, ".config", "aaa")
+	for _, d := range []string{filepath.Join(dot, "nvim"), big, filepath.Join(home, ".config", "nvim", "lua")} {
+		mustMkdir(t, d)
+	}
+	for i := range 10 {
+		mustMkdir(t, filepath.Join(big, strconv.Itoa(i)))
+	}
+	if err := os.Symlink(filepath.Join(dot, "nvim"), filepath.Join(home, ".config", "nvim", "lua", "x")); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckSafe(dot, home); err == nil || !strings.Contains(err.Error(), "秘密情報を含む場所") {
+		t.Errorf("CheckSafe = %v", err)
 	}
 }

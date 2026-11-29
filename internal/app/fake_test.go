@@ -11,9 +11,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/FrontWorksDev/sigil/internal/docker"
 	"github.com/FrontWorksDev/sigil/internal/gitcommit"
 	"github.com/FrontWorksDev/sigil/internal/project"
 )
+
+// curLayout は、今の sigil が作るコンテナの layout。古い layout を試すテスト以外はこれを使う
+// （layout を上げるたびに、テストの文字列を書き換えずに済むように）。
+const curLayout = docker.LayoutVersion
 
 // noCmd は、sigil commit 以外のテストの Deps.Cmd。呼ばれたら失敗させ、git や docker を本当に動かさない。
 type noCmd struct{}

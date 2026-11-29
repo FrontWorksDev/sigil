@@ -65,6 +65,10 @@ func purge(d Deps, client docker.Client, p project.Project) error {
 	}
 	for _, v := range vols {
 		fmt.Fprintf(d.Stderr, "  ボリューム    %s\n", ui.EscapeLine(v))
+		if v == p.ContainerName+"-nvim-state" {
+			// swap と undo の履歴には、保存していない編集が残っていることがある（23 章）
+			fmt.Fprintf(d.Stderr, "                Neovim の swap・undo（保存していない編集を含む）も消えます\n")
+		}
 	}
 	fmt.Fprintf(d.Stderr, "  プロジェクト  %s\n", ui.EscapeLine(p.Root))
 	fmt.Fprint(d.Stderr, "浄化しますか？ [y/N] ")

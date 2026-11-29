@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -117,9 +118,13 @@ func CheckSafe(root, home string, extra ...string) error {
 	// 守る場所がシンボリックリンクなら、実体の場所も守る。dotfiles を ~/src/dotfiles に置き、
 	// ~/.config -> ~/src/dotfiles/config とリンクしていると、within(s, root) は s の文字列の親
 	// （~/.config → ~ → ...）しかたどらないので、~/src/dotfiles をマウントさせてしまう
-	for _, s := range sensitive {
-		if r, err := filepath.EvalSymlinks(s); err == nil && r != s {
-			sensitive = append(sensitive, r)
+	// 数珠つなぎのリンク（~/.config -> ~/src/dotfiles/config -> ~/store/config）では、途中のリンクの場所も守る。
+	// 途中のリンクを張り替えられると、守る場所そのものを別の場所に向けられるため（/code-review）
+	for _, s := range append([]string(nil), sensitive...) {
+		for _, lp := range linkChain(s, s) {
+			if lp.path != s {
+				sensitive = append(sensitive, lp.path)
+			}
 		}
 	}
 	for _, s := range sensitive {
@@ -130,7 +135,140 @@ func CheckSafe(root, home string, extra ...string) error {
 			return fmt.Errorf("%s は秘密情報を含む場所（%s）を含むので、マウントできません", root, s)
 		}
 	}
+	// ホームの下の守る場所の中にあるリンクの実体も守る（設計書 23 章）。~/.config は実体のフォルダで、
+	// ~/.config/nvim -> ~/src/dotfiles/nvim のように中身だけを dotfiles に置いていると、~/src/dotfiles は
+	// ~/.config の外なので開けてしまう。そのコードが Neovim の設定の Lua を書き換えると、全コンテナと
+	// ホストの Neovim で実行される（~/.config/gh などのトークン、~/.config/sigil/config も同じ）。
+	// エラーには原因のリンクを添える。~/.config/x -> ~/src のような広いリンクでは ~/src の中のすべての
+	// プロジェクトが拒否されるので、直す場所を分かるようにする。
+	for _, lp := range sensitiveLinks(home) {
+		where := lp.path + "、" + lp.link + " のリンクの先"
+		if within(root, lp.path) {
+			return fmt.Errorf("%s は秘密情報を含む場所（%s）の中なので、マウントできません", root, where)
+		}
+		if within(lp.path, root) {
+			return fmt.Errorf("%s は秘密情報を含む場所（%s）を含むので、マウントできません", root, where)
+		}
+	}
 	return nil
+}
+
+// linkedPlace は、守る場所の中のリンク（link）のせいで守る場所になったパス（path）。
+type linkedPlace struct {
+	path, link string
+}
+
+const (
+	// configLinkDepth は、~/.config の中のリンクを探す深さ。stow でファイルごとにリンクした
+	// ~/.config/nvim/lua/plugins/x.lua（深さ 4）が収まるようにする
+	configLinkDepth = 4
+)
+
+// sensitiveLinkBudget は、~/.config の直下のフォルダごとに、深く探すときに見る項目の数の上限。入るたびに走るので、大きなフォルダで遅くしない。
+// 直下の項目はこの上限に数えず、必ず見る（上限を超えた先の深いリンクだけを見ない）。テストで小さくするため変数にする
+var sensitiveLinkBudget = 5000
+
+// sensitiveLinks は、ホームの下の守る場所（sensitiveInHome）の中にあるリンクと、その実体・途中のリンクの場所を返す。
+// 直下の項目は上限なしに必ず見る。そのあと ~/.config だけを configLinkDepth まで、上限
+// （sensitiveLinkBudget）の中で深く見る（~/Library は大きく、深く見ると遅いため直下だけ）。
+// 上限を直下にも数えると、前のほうの大きなフォルダ（gcloud のログなど）で使い切り、後ろの ~/.config/nvim の
+// リンクを見落とす（セキュリティレビュー）。探すときにリンクはたどらない。読めないもの（権限がない、壊れたリンク）は
+// 飛ばす。判定を足すための確かめで、関係のない壊れたリンクで sigil を使えなくしないため。
+func sensitiveLinks(home string) []linkedPlace {
+	var out []linkedPlace
+	type deep struct{ dir, shown string }
+	var later []deep
+	for _, name := range sensitiveInHome {
+		dir := filepath.Join(home, name)
+		if r, err := filepath.EvalSymlinks(dir); err == nil {
+			dir = r
+		}
+		// 途中で読めなくなっても、読めた分は確かめる（読めた分を捨てると、そこにある dotfiles のリンクを見落とす）
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			p, s := filepath.Join(dir, e.Name()), filepath.Join(home, name, e.Name())
+			switch {
+			case e.Type()&fs.ModeSymlink != 0:
+				out = append(out, linkChain(p, s)...)
+			case e.IsDir() && name == ".config":
+				later = append(later, deep{p, s})
+			}
+		}
+	}
+	// 上限は ~/.config の直下のフォルダごとに数える。全体で共有すると、前のほうの大きなフォルダで使い切り、
+	// ほかのフォルダの中のリンクを見落とす（セキュリティレビュー）。1 つのフォルダの中で上限を超えた先は見ない
+	// （設計書 23 章「受け入れるリスク」）
+	for _, d := range later {
+		budget := sensitiveLinkBudget
+		collectLinks(d.dir, d.shown, configLinkDepth-2, &budget, &out)
+	}
+	return out
+}
+
+// collectLinks は dir の中のリンクを、上限 budget の中で集める。shown はエラーに出す、ホームから書いた形のパス。
+// depth が残っていれば、実体のフォルダ（リンクではないもの）にだけ降りる。
+func collectLinks(dir, shown string, depth int, budget *int, out *[]linkedPlace) {
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if *budget <= 0 {
+			return
+		}
+		*budget--
+		p, s := filepath.Join(dir, e.Name()), filepath.Join(shown, e.Name())
+		switch {
+		case e.Type()&fs.ModeSymlink != 0:
+			*out = append(*out, linkChain(p, s)...)
+		case e.IsDir() && depth > 0:
+			collectLinks(p, s, depth-1, budget, out)
+		}
+	}
+}
+
+// linkChain は、p をパスの要素ごとに 1 つずつ解決し、途中で出会ったリンクの場所をすべてと、最後の実体を返す
+// （link は shown）。最後の実体だけを守ると、途中のリンク（~/src/dotfiles/nvim -> ~/store/nvim や、パスの途中の
+// フォルダのリンク ~/src/dotfiles/linkdir -> ~/store）が開けるフォルダにあれば、そこのコードに張り替えられてしまう
+// （/code-review、セキュリティレビュー）。リンクの場所は、解決済みの親の下の形にし、root（解決済み）と比べられるようにする。
+// 先がなくなっても、それまでに出会ったリンクの場所は返す（守る場所が増えるだけなので安全側）。
+func linkChain(p, shown string) []linkedPlace {
+	var out []linkedPlace
+	rest := splitPath(filepath.Clean(p))
+	cur := "/"
+	for hops := 0; len(rest) > 0; {
+		c := rest[0]
+		rest = rest[1:]
+		switch c {
+		case "", ".":
+			continue
+		case "..":
+			cur = filepath.Dir(cur)
+			continue
+		}
+		next := filepath.Join(cur, c)
+		fi, err := os.Lstat(next)
+		if err != nil {
+			// 先がない（または読めない）ときも、そこから先のパスを守る。~/.config/nvim -> ~/src/dotfiles/nvim で
+			// nvim がまだないとき、~/src/dotfiles を開いたコードに nvim を作られ、ホストの Neovim に読ませられるため
+			// （セキュリティレビュー）。守る場所が増えるだけなので安全側
+			return append(out, linkedPlace{filepath.Join(append([]string{next}, rest...)...), shown})
+		}
+		if fi.Mode()&fs.ModeSymlink == 0 {
+			cur = next
+			continue
+		}
+		if hops++; hops > 40 { // 循環するリンクで止まらなくならないように
+			return out
+		}
+		out = append(out, linkedPlace{next, shown})
+		t, err := os.Readlink(next)
+		if err != nil {
+			return out
+		}
+		if filepath.IsAbs(t) {
+			cur = "/"
+		}
+		rest = append(splitPath(t), rest...)
+	}
+	return append(out, linkedPlace{cur, shown})
 }
 
 // checkNoNestedRepos は、git リポジトリではないフォルダの直下に、別の git リポジトリがないかを確かめる。

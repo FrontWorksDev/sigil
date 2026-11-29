@@ -15,6 +15,8 @@ func TestProjectVolumes(t *testing.T) {
 		{"sigil-proj-33bf5961-go", "/home/dev/go"},
 		{"sigil-proj-33bf5961-cargo", "/home/dev/.cargo"},
 		{"sigil-proj-33bf5961-claude", "/home/dev/.claude"},
+		{"sigil-proj-33bf5961-nvim-data", "/home/dev/.local/share/nvim"},
+		{"sigil-proj-33bf5961-nvim-state", "/home/dev/.local/state/nvim"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("ProjectVolumes = %v, want %v", got, want)
@@ -22,12 +24,12 @@ func TestProjectVolumes(t *testing.T) {
 }
 
 // 共有していたボリュームは、もう docker run に渡さない（設計書 21 章）。
-// Claude と Neovim のものはフェーズ 2・3 まで共有のまま。
+// Claude（22 章）と Neovim（23 章）のものも分けたので、共有のボリュームはもうない。
 func TestRunArgsPerProjectVolumes(t *testing.T) {
 	s := sampleSpec()
 	vols := flagValues(RunArgs(s), "-v")
 	for _, v := range vols {
-		for _, shared := range []string{"sigil-cache:", "sigil-go:", "sigil-cargo:", "sigil-claude:"} {
+		for _, shared := range []string{"sigil-cache:", "sigil-go:", "sigil-cargo:", "sigil-claude:", "sigil-nvim-data:", "sigil-nvim-state:"} {
 			if strings.HasPrefix(v, shared) {
 				t.Errorf("共有のボリュームを渡している: %s", v)
 			}
@@ -38,8 +40,8 @@ func TestRunArgsPerProjectVolumes(t *testing.T) {
 		s.Name + "-go:/home/dev/go",
 		s.Name + "-cargo:/home/dev/.cargo",
 		s.Name + "-claude:/home/dev/.claude",
-		"sigil-nvim-data:/home/dev/.local/share/nvim",
-		"sigil-nvim-state:/home/dev/.local/state/nvim",
+		s.Name + "-nvim-data:/home/dev/.local/share/nvim",
+		s.Name + "-nvim-state:/home/dev/.local/state/nvim",
 	} {
 		if !slices.Contains(vols, want) {
 			t.Errorf("%s がない: %v", want, vols)
@@ -47,9 +49,9 @@ func TestRunArgsPerProjectVolumes(t *testing.T) {
 	}
 }
 
-func TestRunArgsLayout4(t *testing.T) {
-	if !slices.Contains(flagValues(RunArgs(sampleSpec()), "--label"), "sigil.layout=4") {
-		t.Error("sigil.layout=4 がない")
+func TestRunArgsLayout5(t *testing.T) {
+	if !slices.Contains(flagValues(RunArgs(sampleSpec()), "--label"), "sigil.layout=5") {
+		t.Error("sigil.layout=5 がない")
 	}
 }
 
@@ -169,7 +171,7 @@ func TestContainerProject(t *testing.T) {
 func TestEnsureVolumesCreatesMissing(t *testing.T) {
 	const c = "sigil-p-1"
 	var rs []response
-	for range 4 {
+	for range ProjectVolumes(c) {
 		rs = append(rs, response{stdout: ""}, response{}, response{stdout: `{"sigil.project":"/p"}`})
 	}
 	f := &fakeRunner{responses: rs}
@@ -187,6 +189,8 @@ func TestEnsureVolumesCreatesMissing(t *testing.T) {
 		{"volume", "create", "--label", "sigil.project=/p", c + "-go"},
 		{"volume", "create", "--label", "sigil.project=/p", c + "-cargo"},
 		{"volume", "create", "--label", "sigil.project=/p", c + "-claude"},
+		{"volume", "create", "--label", "sigil.project=/p", c + "-nvim-data"},
+		{"volume", "create", "--label", "sigil.project=/p", c + "-nvim-state"},
 	}
 	if !reflect.DeepEqual(creates, want) {
 		t.Errorf("create = %v", creates)
@@ -294,5 +298,26 @@ func TestRunArgsClaudeShared(t *testing.T) {
 	}
 	if !slices.Contains(flagValues(args, "--label"), "sigil.claude=") {
 		t.Errorf("--label = %v", flagValues(args, "--label"))
+	}
+}
+
+// Neovim のボリュームも、ラベルが違えば渡さない（設計書 23 章）。手前の 4 つは一致していても、そこで止まる。
+func TestEnsureVolumesForeignNvim(t *testing.T) {
+	const c = "sigil-p-1"
+	var rs []response
+	for _, v := range ProjectVolumes(c)[:4] {
+		rs = append(rs, response{stdout: v.Name + "\n"}, response{stdout: `{"sigil.project":"/p"}`})
+	}
+	rs = append(rs, response{stdout: c + "-nvim-data\n"}, response{stdout: "{}"})
+	f := &fakeRunner{responses: rs}
+	err := (Client{R: f}).EnsureVolumes(c, "/p")
+	var fe *ForeignVolumeError
+	if !errors.As(err, &fe) || fe.Name != c+"-nvim-data" {
+		t.Fatalf("err = %v", err)
+	}
+	for _, cl := range f.calls {
+		if cl.args[1] == "create" {
+			t.Errorf("作った: %v", cl.args)
+		}
 	}
 }

@@ -85,7 +85,7 @@ func TestClaudeVolumeCreated(t *testing.T) {
 func TestExistingStoppedVerifiesClaudeShared(t *testing.T) {
 	e := newEnv(t)
 	d := e.claudeDir()
-	e.containerWithLabels("exited", "4", map[string]string{"sigil.claude": d})
+	e.containerWithLabels("exited", curLayout, map[string]string{"sigil.claude": d})
 	moved := filepath.Join(filepath.Dir(e.home), "moved")
 	if err := os.Rename(d, moved); err != nil {
 		t.Fatal(err)
@@ -107,7 +107,7 @@ func TestExistingStoppedVerifiesClaudeShared(t *testing.T) {
 func TestExistingStoppedClaudeSharedOK(t *testing.T) {
 	e := newEnv(t)
 	d := e.claudeDir()
-	e.containerWithLabels("exited", "4", map[string]string{"sigil.claude": d})
+	e.containerWithLabels("exited", curLayout, map[string]string{"sigil.claude": d})
 	if code := e.run(); code != 0 {
 		t.Fatalf("code = %d, stderr = %s", code, e.stderr.String())
 	}
@@ -120,7 +120,7 @@ func TestExistingStoppedClaudeSharedOK(t *testing.T) {
 func TestExistingWithoutClaudeSharedHints(t *testing.T) {
 	e := newEnv(t)
 	e.claudeDir()
-	e.containerWithLabels("running", "4", map[string]string{"sigil.claude": ""})
+	e.containerWithLabels("running", curLayout, map[string]string{"sigil.claude": ""})
 	if code := e.run(); code != 0 {
 		t.Fatalf("code = %d, stderr = %s", code, e.stderr.String())
 	}
@@ -133,7 +133,7 @@ func TestExistingWithoutClaudeSharedHints(t *testing.T) {
 func TestRunningContainerNoExtraInspect(t *testing.T) {
 	e := newEnv(t)
 	d := e.claudeDir()
-	e.containerWithLabels("running", "4", map[string]string{"sigil.claude": d})
+	e.containerWithLabels("running", curLayout, map[string]string{"sigil.claude": d})
 	if code := e.run(); code != 0 {
 		t.Fatalf("code = %d, stderr = %s", code, e.stderr.String())
 	}
@@ -154,7 +154,7 @@ func TestNoHintWhenClaudeSharedInvalid(t *testing.T) {
 	if err := os.Symlink(real, filepath.Join(e.home, ".config", "sigil", "claude")); err != nil {
 		t.Fatal(err)
 	}
-	e.containerWithLabels("running", "4", map[string]string{"sigil.claude": ""})
+	e.containerWithLabels("running", curLayout, map[string]string{"sigil.claude": ""})
 	if code := e.run(); code != 0 {
 		t.Fatalf("code = %d", code)
 	}
@@ -174,7 +174,7 @@ func TestNoHintWhenClaudeSharedHasWritableFile(t *testing.T) {
 	if err := os.Chmod(p, 0o666); err != nil {
 		t.Fatal(err)
 	}
-	e.containerWithLabels("running", "4", map[string]string{"sigil.claude": ""})
+	e.containerWithLabels("running", curLayout, map[string]string{"sigil.claude": ""})
 	if code := e.run(); code != 0 {
 		t.Fatalf("code = %d", code)
 	}

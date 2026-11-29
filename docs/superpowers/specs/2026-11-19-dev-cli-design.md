@@ -294,7 +294,7 @@ docker build --pull --build-arg USER_UID=<os.Getuid()> --build-arg USER_GID=<os.
 
 - `--pull`: 手元にある土台のイメージ（`node:lts-trixie-slim`、`php:cli-trixie`、`ghcr.io/astral-sh/uv:latest` など）も取り直す。
 - `SIGIL_REFRESH`: 毎回違う値（ビルドした時刻、UTC の RFC 3339）を渡す。Dockerfile では PHP 拡張・言語ランタイムのコピー・ユーザーの作成の後ろ、ツールを取ってくる手順（Neovim の `stable`、pnpm・yarn・tree-sitter CLI、`uv python install`、Bun のコピー、wakatime-cli・lazygit・gh の `latest`、Claude Code の `install.sh`）の前で `ARG SIGIL_REFRESH` を宣言する。ARG は後ろの `RUN` に環境変数として渡るので、そこから後ろの `RUN` は毎回作り直される。
-- apt で入れるもの（2 つの `apt-get install`）、PHP 拡張、言語ランタイムの `COPY --from`、ユーザーの作成（rustup の `chown -R` を含む）は、`ARG SIGIL_REFRESH` より前に置いてキャッシュのままにする。どれも土台のイメージと UID / GID だけで決まり、土台が更新されれば `--pull` で取り直したときに作り直される。すべて作り直すときは `sigil build --no-cache`。
+- apt で入れるもの（基本ツール、LazyVim が使うツール、Playwright の依存関係の 3 つの `apt-get install`）、PHP 拡張、言語ランタイムの `COPY --from`、ユーザーの作成（rustup の `chown -R` を含む）は、`ARG SIGIL_REFRESH` より前に置いてキャッシュのままにする。どれも土台のイメージと UID / GID だけで決まり、土台が更新されれば `--pull` で取り直したときに作り直される。すべて作り直すときは `sigil build --no-cache`。
 - `ARG SIGIL_REFRESH` は `ENV` ではないのでコンテナの環境変数には残らないが、BuildKit は `RUN` が使った ARG をイメージの履歴（`docker history --no-trunc`）に残す。ARG で秘密を渡さない。
 - 毎回イメージの ID が変わるので、前の `sigil:latest` は名前のないイメージ（`<none>`）として残る。sigil は消さない（利用者の Docker 資源を消さない方針のため）。README で `docker image prune` を案内する。
 - 手元にしかない土台のイメージを使うときやオフラインのときは、`--pull` で失敗する。README で `--pull=false` を案内する。
@@ -461,8 +461,8 @@ Docker・git・op・端末がなくても `go test ./...` が通ること。少�
    - push は、テスト用に一時フォルダに作った bare リポジトリに対して行う
 5. 読み取り専用のマウント: 20 章の「実機での検証」。
 6. プロジェクトごとのボリュームと `sigil purge`: 21 章の「実機での検証」。
-   - Playwright（issue #50）: テスト用プロジェクトで `npm i -D playwright` と `npx playwright install chromium` のあと、headless の Chromium で日本語と絵文字を含むページを開いてスクリーンショットを撮れること（依存関係の不足のエラーが出ず、文字が豆腐にならない）。ブラウザが `~/.cache/ms-playwright` に置かれること。`channel: 'chromium'`（本体の Chromium）でも起動できること。ブラウザの実行ファイルと同梱の `.so` に `ldd` をかけ、`not found` がないこと。
-7. 後片付け: 自分が作ったテスト用コンテナ、テスト用プロジェクトのボリューム（`sigil purge` か、名前を確かめたうえでの `docker volume rm`）、`sigil:dev-test` イメージ、一時フォルダだけを消す。`sigil-*` の共有ボリュームは既存のものなので消さない。
+7. Playwright（issue #50）: テスト用プロジェクトで `npm i -D playwright` と `npx playwright install chromium` のあと、headless の Chromium で日本語と絵文字を含むページを開いてスクリーンショットを撮れること（依存関係の不足のエラーが出ず、文字が豆腐にならない）。ブラウザが `~/.cache/ms-playwright` に置かれること。`channel: 'chromium'`（本体の Chromium）でも起動できること。ブラウザの実行ファイルと同梱の `.so` に `ldd` をかけ、`not found` がないこと。
+8. 後片付け: 自分が作ったテスト用コンテナ、テスト用プロジェクトのボリューム（`sigil purge` か、名前を確かめたうえでの `docker volume rm`）、`sigil:dev-test` イメージ、一時フォルダだけを消す。`sigil-*` の共有ボリュームは既存のものなので消さない。
 
 `op` を使う流れ（7 章）は実機では確かめず、単体テストで担保する。キーチェーン（19 章）は、一時フォルダに作ったテスト用のキーチェーンで実機でも確かめる（19 章の「実機での検証」）。
 
@@ -1629,3 +1629,4 @@ lazy.nvim は、ロックファイル（`lazy-lock.json`）の版でプラグイ
 | 2026-11-29 | sigil-check が `yarn`・`pnpm` の版を問い合わせるときは、`HOME=/nonexistent` を渡す | `/code-review` と `/security-review` の注意（どちらも報告の基準より下）。yarn 1 は `~/.yarnrc` の `yarn-path` に書かれた JS を実行するので、同じプロジェクトのコードが点検の結果（版の行）を偽れた（実機で再現した）。HOME はコンテナごとでプロジェクトをまたがないが、作業フォルダを `/` にしてプロジェクトの設定を読ませない方針と同じく、書き込める場所の設定を読ませない。ほかのツールは、HOME を外したときの動きを確かめていないので、今までどおり渡す |
 | 2026-11-29 | 上の行を改め、sigil-check はすべてのツールに、本物の HOME ではなく `HOME=/nonexistent` を渡す。wakatime-cli だけは、呼び出しのたびに作る空の一時フォルダを渡し、終わったら消す | コミット後の自動のセキュリティレビュー（MEDIUM）。yarn・pnpm だけ外すのは拒否の一覧で、composer（グローバルのプラグイン）、luarocks（`~/.luarocks` の Lua の設定）など、ほかにも HOME の下の設定からコードを実行しうるものが残った。既定で外す形にする。実機で、全ツールが `HOME=/nonexistent` で版を出すことを確かめたが、wakatime-cli だけは HOME にログのフォルダを作れないと版を出さないので、空のフォルダにする。全ツールに空のフォルダを渡す形も試したが、go が版を出したあと裏でテレメトリーを `~/.config/go` に書き、消したあとにフォルダが残った（`GOTELEMETRY` の環境変数では止まらない）。XDG_* や COMPOSER_HOME は渡さないので、既定の HOME の下になる |
 | 2026-11-29 | Playwright（Chromium）の依存関係を、パッケージ名を明示して apt で入れる（共有ライブラリ 20 個とフォント 3 個）。ブラウザの本体と Firefox / WebKit の依存関係、X サーバー（xvfb）は入れない | issue #50。コンテナの中は root になれず、`npx playwright install-deps` が使えない。ビルドのときに root で実行すると npm のコードを root で動かすので採らない。Playwright のエラーが示した 16 個は既定の headless shell の分だけで、実機で `channel: 'chromium'` が `libatk-bridge-2.0.so.0` の不足で起動しなかったので、ブラウザと同梱の `.so` を `ldd` で調べて 4 個を足した。フォントがないと日本語が豆腐になるので、Playwright の install-deps が入れるものから欧文・日本語・絵文字を選んだ。ブラウザの版は Playwright の版ごとに違うので各プロジェクトで入れ、置き場所はプロジェクトごとのボリューム（21 章）なのでほかのプロジェクトでは実行されない。apt のライブラリは root 所有の場所に入るだけで、共有のボリュームには何も置かない。層の大きさは arm64 で約 250MB。`headless: false` は画面がないので動かないが、要るようになったら別に考える |
+| 2026-11-29 | Playwright の依存関係の apt も、ほかの apt と同じく `ARG SIGIL_REFRESH` より前に置き、`sigil build` では作り直さない。Debian のセキュリティ更新は、土台の `php:cli-trixie` が作り直されて `--pull` で取り直したとき（または `sigil build --no-cache`）に入る | `/code-review` の指摘（nit）。libnss3 などは、Chromium がプロジェクトの開かせる信頼できないページを描画するときに使うので、更新の遅れの影響はほかの apt より大きい。ただ、遅れるのは既存の apt も同じで、毎回 `apt-get upgrade` する形はビルドが遅くなり、全部の apt に関わるので、この issue では変えず、issue #51 で考える（利用者の判断） |

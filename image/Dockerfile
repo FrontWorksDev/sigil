@@ -2,6 +2,7 @@
 #
 # sigil: 隔離された開発用コンテナ
 #   Neovim (LazyVim) / Claude Code / Node.js (npm / pnpm / yarn) / Bun / Go / Rust / PHP / Python (uv)
+#   Playwright（Chromium）が動くための共有ライブラリとフォント（ブラウザ本体は各プロジェクトで入れる）
 #
 # ビルド:  sigil build   （bin/sigil が UID/GID を合わせて docker build します）
 

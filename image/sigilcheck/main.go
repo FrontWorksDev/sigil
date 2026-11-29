@@ -137,22 +137,21 @@ func realSys() *sys {
 	}
 }
 
-// noHomeTools は、版を問い合わせるときに HOME を渡さないコマンド。HOME の下の設定から、
-// 書き込める場所のコードを実行してしまうため（yarn 1 は ~/.yarnrc の yarn-path の JS を実行する。
-// pnpm も ~/.npmrc や ~/.config/pnpm/rc を読む）。HOME はコンテナごとの場所で、同じプロジェクトの
-// コードが書けるので、点検の結果（版の行）を偽れた。
-var noHomeTools = map[string]bool{"yarn": true, "pnpm": true}
-
-// noHome は、noHomeTools に渡す HOME。存在しない場所なので、設定は何も読まれない。
+// noHome は、版を問い合わせるコマンドに渡す HOME。存在しない場所なので、設定は何も読まれず、何も書かれない。
 const noHome = "/nonexistent"
+
+// writableHomeTools は、HOME に書き込めないと版を出さないコマンド（wakatime-cli はログのフォルダを作る）。
+// これには、呼び出しのたびに作る空のフォルダを渡し、終わったら消す。ほかのコマンドに空のフォルダを渡さないのは、
+// go が版を出したあと裏でテレメトリーを ~/.config/go に書き、消したあとにフォルダが残るため（GOTELEMETRY では止まらない）。
+var writableHomeTools = map[string]bool{"wakatime-cli": true}
 
 // toolEnv は、版を問い合わせるコマンドに渡す環境変数。トークンなどの秘密は渡さない。
 // PATH はイメージの場所だけにし、GOTOOLCHAIN=local で go に toolchain を取りに行かせない。
-func toolEnv(name string) []string {
-	home := os.Getenv("HOME")
-	if noHomeTools[name] {
-		home = noHome
-	}
+// HOME は本物ではなく、noHome（writableHomeTools は空のフォルダ）にする。HOME の下は同じプロジェクトの
+// コードが書けるので、そこの設定から書き込める場所のコードを実行してしまい、点検の結果（版の行）を
+// 偽れたため（yarn 1 は ~/.yarnrc の yarn-path の JS を実行する。composer はグローバルのプラグインを、
+// luarocks は ~/.luarocks の Lua の設定を読む）。XDG_* や COMPOSER_HOME は渡さないので、既定の HOME の下になる。
+func toolEnv(home string) []string {
 	return []string{
 		"PATH=/usr/local/bin:/usr/local/go/bin:/usr/local/cargo/bin:/usr/bin:/bin",
 		"HOME=" + home,
@@ -196,7 +195,14 @@ func toolVersion(path, name string) string {
 	cmd.Args[0] = name
 	// 作業フォルダはプロジェクトではなく / にする（go.mod の toolchain や .npmrc を読ませない）
 	cmd.Dir = "/"
-	cmd.Env = toolEnv(name)
+	home := noHome
+	if writableHomeTools[name] {
+		if h, err := os.MkdirTemp("", "sigil-check-home-"); err == nil {
+			home = h
+			defer os.RemoveAll(h)
+		}
+	}
+	cmd.Env = toolEnv(home)
 	cmd.WaitDelay = time.Second
 	var out limitedBuffer
 	cmd.Stdout = &out

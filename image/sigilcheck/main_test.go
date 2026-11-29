@@ -73,29 +73,38 @@ func writeScript(t *testing.T, body string) string {
 func TestToolVersionEnvAndDir(t *testing.T) {
 	t.Setenv("GH_TOKEN", "github_pat_should_not_pass")
 	t.Setenv("HOME", "/home/test")
-	p := writeScript(t, `echo "args=$* pwd=$(pwd) tok=${GH_TOKEN:-none} home=$HOME upd=$DISABLE_AUTOUPDATER tc=$GOTOOLCHAIN"
+	p := writeScript(t, `echo "args=$* pwd=$(pwd) tok=${GH_TOKEN:-none} upd=$DISABLE_AUTOUPDATER tc=$GOTOOLCHAIN"
 echo second line
 `)
 	got := toolVersion(p, "rg")
-	want := "args=--version pwd=/ tok=none home=/home/test upd=1 tc=local"
+	want := "args=--version pwd=/ tok=none upd=1 tc=local"
 	if got != want {
 		t.Errorf("toolVersion = %q\nwant         %q", got, want)
 	}
 }
 
-// yarn・pnpm には HOME を渡さない（~/.yarnrc の yarn-path などで、書き込める場所のコードを実行させないため）
-func TestToolVersionNoHome(t *testing.T) {
+// 本物の HOME は渡さない（~/.yarnrc の yarn-path などで、書き込める場所のコードを実行させないため）。
+// wakatime-cli には、呼び出しのたびに作る空のフォルダを渡し、終わったら消す
+func TestToolVersionHome(t *testing.T) {
 	t.Setenv("HOME", "/home/test")
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
 	p := writeScript(t, `echo "home=$HOME"
 `)
-	for _, name := range []string{"yarn", "pnpm"} {
+	for _, name := range []string{"yarn", "pnpm", "composer", "go", "rg"} {
 		if got := toolVersion(p, name); got != "home=/nonexistent" {
 			t.Errorf("%s: %q", name, got)
 		}
 	}
-	// ほかのツールには今までどおり HOME を渡す
-	if got := toolVersion(p, "npm"); got != "home=/home/test" {
-		t.Errorf("npm: %q", got)
+	pw := writeScript(t, `n=$(ls -A "$HOME" | wc -l | tr -d ' '); touch "$HOME/log" && w=yes; echo "$HOME n=$n w=$w"
+`)
+	got := toolVersion(pw, "wakatime-cli")
+	home, rest, _ := strings.Cut(got, " ")
+	if rest != "n=0 w=yes" || !strings.HasPrefix(home, tmp+"/") {
+		t.Errorf("wakatime-cli: %q", got)
+	}
+	if _, err := os.Stat(home); !os.IsNotExist(err) {
+		t.Errorf("空の HOME が残った: %v", err)
 	}
 }
 

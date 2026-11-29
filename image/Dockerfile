@@ -256,6 +256,10 @@ RUN git config --system core.pager 'delta --navigate' \
 # （空のボリュームは初回にこのディレクトリの所有者を引き継ぐ）。
 # 空のボリュームは初回にイメージの中身も写すので、ここに何かを置くと全プロジェクトに同じものが入る。
 # ~/.local/share/nvim・~/.local/state/nvim などは空のままにすること（設計書 23 章）
+# ~/.config/pnpm/rc: packageManager で pnpm 9・10 を指定したプロジェクトでは、pnpm 12 がその版に切り替え、
+#   その版は下の ENV pnpm_config_store_dir を読まない（実機で確かめた）。9・10 が読む rc にもストアの場所を書く。
+#   npm_config_store_dir は 9・10 が読むが、npm がコマンドのたびに「Unknown env config」と警告するので使わない。
+#   ~/.config はボリュームではない（~/.config/nvim の読み取り専用のマウントだけ）ので、全プロジェクトには写らない
 RUN mkdir -p \
       /home/${USERNAME}/.config \
       /home/${USERNAME}/.local/bin \
@@ -267,6 +271,8 @@ RUN mkdir -p \
       /home/${USERNAME}/.npm-global \
       /home/${USERNAME}/go \
       /workspace \
+ && mkdir -p /home/${USERNAME}/.config/pnpm \
+ && printf '%s\n' "store-dir=/home/${USERNAME}/.cache/pnpm/store" > /home/${USERNAME}/.config/pnpm/rc \
  && chown -R "${USER_UID}:${USER_GID}" /home/${USERNAME} /workspace
 
 COPY --chmod=755 --from=sigil-check-build /out/sigil-check /usr/local/bin/sigil-check

@@ -78,6 +78,28 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
  && ln -s /usr/bin/batcat /usr/local/bin/bat \
  && rm -rf /var/lib/apt/lists/*
 
+# --- Playwright（Chromium）が動くための共有ライブラリとフォント（issue #50） ----
+# コンテナの中は root になれないので、`npx playwright install-deps`（中で apt-get する）は使えない。
+# ビルドのときに root で install-deps を実行する方法もあるが、npm から取ってきたコードを root で
+# 動かすことになるので、Playwright が不足として示したパッケージを名前で入れる（trixie の t64 の名前）。
+# Playwright のエラーが示すのは headless shell（既定の headless）に要る 16 個だけで、本体の Chromium
+# （channel: 'chromium' や headless: false）には足りない。本体の chrome と同梱の .so を ldd で調べ、
+# 足りなかった 4 個（libatk-bridge2.0-0t64・libcairo2・libcups2t64・libpango-1.0-0）も入れる。
+# ブラウザの本体はイメージに入れず、各プロジェクトで `npx playwright install chromium` する。
+# 置き場所の ~/.cache/ms-playwright はプロジェクトごとのボリュームなので、ほかのプロジェクトの
+# コンテナでは実行されない。プロジェクトごとに Playwright の版と、それに合うブラウザの版が違うため。
+# Firefox / WebKit の依存関係は入れない（イメージが大きくなるため。要るようになったら足す）。
+# フォント: slim の土台にはフォントがほぼなく、ページの文字が豆腐（□）になる。Playwright の
+#   install-deps が Chromium に入れるものから、欧文（liberation）・日本語（ipafont-gothic）・
+#   絵文字（noto-color-emoji）を入れる。
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      libx11-6 libxext6 libxcb1 libglib2.0-0t64 libnspr4 libnss3 \
+      libatk1.0-0t64 libdbus-1-3 libxcomposite1 libxdamage1 libxfixes3 \
+      libxrandr2 libgbm1 libxkbcommon0 libasound2t64 libatspi2.0-0t64 \
+      libatk-bridge2.0-0t64 libcairo2 libcups2t64 libpango-1.0-0 \
+      fonts-liberation fonts-ipafont-gothic fonts-noto-color-emoji \
+ && rm -rf /var/lib/apt/lists/*
+
 # --- PHP 拡張 -----------------------------------------------------------
 # mbstring / xml / curl / sqlite3 は公式イメージに最初から入っている。足りないものだけビルドする
 RUN docker-php-ext-install -j"$(nproc)" zip intl bcmath

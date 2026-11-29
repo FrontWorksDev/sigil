@@ -249,6 +249,7 @@ var (
 	imageEnv = []string{
 		"LANG", "LC_ALL", "DEBIAN_FRONTEND",
 		"PATH", "GOPATH", "CARGO_HOME", "RUSTUP_HOME", "NPM_CONFIG_PREFIX", "npm_config_cache",
+		"pnpm_config_store_dir",
 		"CLAUDE_CONFIG_DIR", "DISABLE_AUTOUPDATER", "GH_NO_UPDATE_NOTIFIER", "EDITOR", "SIGIL",
 	}
 	// baseImageEnv は、土台のイメージ（php:cli-trixie）が設定する名前。
@@ -298,7 +299,7 @@ func envSection(s *sys) section {
 }
 
 var toolNames = []string{
-	"nvim", "node", "npm", "go", "cargo", "php", "composer", "python3", "uv", "claude", "gh",
+	"nvim", "node", "npm", "pnpm", "yarn", "bun", "go", "cargo", "php", "composer", "python3", "uv", "claude", "gh",
 	"wakatime-cli", "tree-sitter", "rg", "fd", "lua5.1", "luarocks", "lazygit", "bat", "delta",
 }
 

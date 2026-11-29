@@ -310,7 +310,7 @@ func TestTools(t *testing.T) {
 			t.Errorf("イメージの外のコマンドを実行した: %s", p)
 		}
 	}
-	for _, want := range []string{"python3", "uv", "gh", "wakatime-cli", "lua5.1", "luarocks", "lazygit", "bat", "delta"} {
+	for _, want := range []string{"pnpm", "yarn", "bun", "python3", "uv", "gh", "wakatime-cli", "lua5.1", "luarocks", "lazygit", "bat", "delta"} {
 		found := false
 		for _, n := range toolNames {
 			if n == want {

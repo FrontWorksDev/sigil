@@ -178,8 +178,9 @@ func TestDockerfileRefreshBeforeTools(t *testing.T) {
 	// 更新したい手順は後ろ
 	for _, s := range []string{
 		"releases/download/${NVIM_VERSION}",
-		"npm install -g tree-sitter-cli",
+		"npm install -g pnpm yarn tree-sitter-cli",
 		"uv python install",
+		"COPY --from=bun /usr/local/bin/bun",
 		"wakatime-cli/releases/latest",
 		"lazygit/releases/latest",
 		"cli/cli/releases/latest",

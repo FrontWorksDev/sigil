@@ -97,7 +97,7 @@ func TestRealTryWriteLeavesNothing(t *testing.T) {
 
 func TestToolEnvHasNoSecrets(t *testing.T) {
 	t.Setenv("GH_TOKEN", "github_pat_should_not_pass")
-	env := strings.Join(toolEnv(), "\n")
+	env := strings.Join(toolEnv("/tmp/h"), "\n")
 	if strings.Contains(env, "github_pat_") || strings.Contains(env, "TOKEN") {
 		t.Errorf("toolEnv にトークンが入っている")
 	}

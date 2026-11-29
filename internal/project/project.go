@@ -164,7 +164,7 @@ const (
 	configLinkDepth = 4
 )
 
-// sensitiveLinkBudget は、守る場所の中を深く探すときに見る項目の数の上限。入るたびに走るので、大きなフォルダで遅くしない。
+// sensitiveLinkBudget は、~/.config の直下のフォルダごとに、深く探すときに見る項目の数の上限。入るたびに走るので、大きなフォルダで遅くしない。
 // 直下の項目はこの上限に数えず、必ず見る（上限を超えた先の深いリンクだけを見ない）。テストで小さくするため変数にする
 var sensitiveLinkBudget = 5000
 
@@ -195,8 +195,11 @@ func sensitiveLinks(home string) []linkedPlace {
 			}
 		}
 	}
-	budget := sensitiveLinkBudget
+	// 上限は ~/.config の直下のフォルダごとに数える。全体で共有すると、前のほうの大きなフォルダで使い切り、
+	// ほかのフォルダの中のリンクを見落とす（セキュリティレビュー）。1 つのフォルダの中で上限を超えた先は見ない
+	// （設計書 23 章「受け入れるリスク」）
 	for _, d := range later {
+		budget := sensitiveLinkBudget
 		collectLinks(d.dir, d.shown, configLinkDepth-2, &budget, &out)
 	}
 	return out
@@ -243,7 +246,10 @@ func linkChain(p, shown string) []linkedPlace {
 		next := filepath.Join(cur, c)
 		fi, err := os.Lstat(next)
 		if err != nil {
-			return out
+			// 先がない（または読めない）ときも、そこから先のパスを守る。~/.config/nvim -> ~/src/dotfiles/nvim で
+			// nvim がまだないとき、~/src/dotfiles を開いたコードに nvim を作られ、ホストの Neovim に読ませられるため
+			// （セキュリティレビュー）。守る場所が増えるだけなので安全側
+			return append(out, linkedPlace{filepath.Join(append([]string{next}, rest...)...), shown})
 		}
 		if fi.Mode()&fs.ModeSymlink == 0 {
 			cur = next

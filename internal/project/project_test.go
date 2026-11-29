@@ -441,3 +441,47 @@ func TestCheckSafeProtectsLinksInTargetPath(t *testing.T) {
 		t.Errorf("app = %v", err)
 	}
 }
+
+// リンクの先がまだない（~/.config/nvim -> ~/src/dotfiles/nvim で、nvim がない）ときも、その場所を守る。
+// 守らないと、~/src/dotfiles を開いたコードが nvim を作り、ホストの Neovim に読ませられる（セキュリティレビュー）。
+func TestCheckSafeProtectsDanglingLinkTarget(t *testing.T) {
+	base := realTemp(t)
+	home := filepath.Join(base, "home")
+	dot := filepath.Join(home, "src", "dotfiles")
+	for _, d := range []string{dot, filepath.Join(home, ".config"), filepath.Join(home, "src", "app")} {
+		mustMkdir(t, d)
+	}
+	if err := os.Symlink(filepath.Join(dot, "nvim"), filepath.Join(home, ".config", "nvim")); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckSafe(dot, home); err == nil || !strings.Contains(err.Error(), "秘密情報を含む場所") {
+		t.Errorf("CheckSafe(dot) = %v", err)
+	}
+	if err := CheckSafe(filepath.Join(home, "src", "app"), home); err != nil {
+		t.Errorf("app = %v", err)
+	}
+}
+
+// 深く探すときの上限は ~/.config の直下のフォルダごとに数える。前のほうの大きなフォルダで使い切って、
+// ほかのフォルダの中のリンク（stow でファイルごとにリンクした nvim）を見落とさない（セキュリティレビュー）。
+func TestCheckSafeBudgetPerConfigFolder(t *testing.T) {
+	old := sensitiveLinkBudget
+	sensitiveLinkBudget = 3
+	t.Cleanup(func() { sensitiveLinkBudget = old })
+	base := realTemp(t)
+	home := filepath.Join(base, "home")
+	dot := filepath.Join(home, "src", "dotfiles")
+	big := filepath.Join(home, ".config", "aaa")
+	for _, d := range []string{filepath.Join(dot, "nvim"), big, filepath.Join(home, ".config", "nvim", "lua")} {
+		mustMkdir(t, d)
+	}
+	for i := range 10 {
+		mustMkdir(t, filepath.Join(big, strconv.Itoa(i)))
+	}
+	if err := os.Symlink(filepath.Join(dot, "nvim"), filepath.Join(home, ".config", "nvim", "lua", "x")); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckSafe(dot, home); err == nil || !strings.Contains(err.Error(), "秘密情報を含む場所") {
+		t.Errorf("CheckSafe = %v", err)
+	}
+}

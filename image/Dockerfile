@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 #
 # sigil: 隔離された開発用コンテナ
-#   Neovim (LazyVim) / Claude Code / Node.js / Go / Rust / PHP / Python (uv)
+#   Neovim (LazyVim) / Claude Code / Node.js (npm / pnpm / yarn) / Bun / Go / Rust / PHP / Python (uv)
 #
 # ビルド:  sigil build   （bin/sigil が UID/GID を合わせて docker build します）
 
@@ -13,6 +13,9 @@ ARG GO_IMAGE=golang:trixie
 ARG RUST_IMAGE=rust:slim-trixie
 ARG COMPOSER_IMAGE=composer:2
 ARG UV_IMAGE=ghcr.io/astral-sh/uv:latest
+# 土台は Debian（glibc）なので、Bun も Debian 版を使う（-alpine は musl 向けで動かない）。
+# debian のタグは latest と同じイメージで、amd64 / arm64 の両方がある
+ARG BUN_IMAGE=oven/bun:debian
 # Debian の apt の PHP は最新ではないので、公式 PHP イメージ（中身は debian:trixie-slim）を土台にする
 ARG PHP_IMAGE=php:cli-trixie
 
@@ -21,6 +24,7 @@ FROM ${GO_IMAGE} AS go
 FROM ${RUST_IMAGE} AS rust
 FROM ${COMPOSER_IMAGE} AS composer
 FROM ${UV_IMAGE} AS uv
+FROM ${BUN_IMAGE} AS bun
 
 # sigil-check（コンテナの中で隔離を点検するプログラム。issue #23）をコンパイルする。
 # ソースは sigil build がビルドコンテキストの sigilcheck/ に書き出す（go.mod も）。
@@ -120,10 +124,17 @@ RUN case "${TARGETARCH}" in \
     | tar -xz -C /opt \
  && ln -s "/opt/nvim-linux-${arch}/bin/nvim" /usr/local/bin/nvim
 
-# pnpm / yarn（corepack）と、LazyVim の treesitter が使う tree-sitter CLI
-RUN (corepack enable || true) \
- && npm install -g tree-sitter-cli \
- && npm cache clean --force
+# pnpm / yarn と、LazyVim の treesitter が使う tree-sitter CLI
+# Node 26 から corepack が同梱されなくなったので、npm で入れる（issue #38）。root で入れるので
+# /usr/local/lib/node_modules（root 所有）に置かれ、プロジェクトのコードからは書き換えられない。
+# yarn は 1 系（npm の yarn パッケージ）。Yarn 2 以降のプロジェクトは、リポジトリの .yarn/releases に
+# 本体を持っていれば、Yarn 1 が .yarnrc.yml の yarnPath に処理を任せるので動く。
+# pnpm は package.json の packageManager の版を自分でダウンロードして切り替えるが、置き場所は
+# ~/.local/share/pnpm（ボリュームではなく、コンテナごと）。メタデータのキャッシュ（~/.cache/pnpm）、
+# ストア（下の ENV pnpm_config_store_dir）、yarn のキャッシュ（~/.cache/yarn）はプロジェクトごとのボリュームに入る。
+RUN npm install -g pnpm yarn tree-sitter-cli \
+ && npm cache clean --force \
+ && pnpm --version && yarn --version
 
 # --- Python（uv で最新の安定版） ----------------------------------------
 # Debian の apt の Python（trixie は 3.13）は最新ではないので、uv で入れる。
@@ -141,6 +152,17 @@ RUN export UV_PYTHON_INSTALL_DIR=/opt/uv-python UV_NO_CACHE=1 \
  && ln -s "$py" /usr/local/bin/python3 \
  && ln -s python3 /usr/local/bin/python \
  && python3 --version
+
+# --- Bun ----------------------------------------------------------------
+# uv と同じく公式イメージからコピーする（issue #47）。root 所有の /usr/local/bin に置くので、
+# プロジェクトのコードからは書き換えられない（bun upgrade もできない）。更新は sigil build で取り直す。
+# 公式の install.sh は、dev ユーザーが書き込める ~/.bun に入れるので使わない。
+# bun install のキャッシュ・bun add -g で入れたもの・bunx が取ってきたパッケージは、どれも ~/.bun に
+# 置かれる（実機で確かめた）。~/.bun はボリュームではなくコンテナごとなので、ほかのプロジェクトの
+# コンテナからは実行されない。~/.bun/bin は PATH に足さない。
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+RUN ln -s bun /usr/local/bin/bunx \
+ && bun --version
 
 # --- wakatime-cli -------------------------------------------------------
 # vim-wakatime は、PATH に wakatime-cli があればそれを使い、自動更新（Python による
@@ -252,6 +274,9 @@ COPY --chmod=755 --from=sigil-check-build /out/sigil-check /usr/local/bin/sigil-
 USER ${USERNAME}
 
 # GH_NO_UPDATE_NOTIFIER: gh の更新はイメージの作り直しで行うので、新しい版の知らせを出さない
+# pnpm_config_store_dir: pnpm はハードリンクを張るため、既定ではストアをプロジェクトと同じファイルシステムに
+#   置こうとし、バインドマウントのプロジェクトの直下に .pnpm-store/ を作る（ホストの作業ツリーに残る）。
+#   プロジェクトごとのボリュームの ~/.cache に置く（node_modules へはコピーになる。issue #38）
 # （ここに ENV を足したら、sigilcheck/check.go の imageEnv にも足すこと。テストで照らし合わせている）
 ENV PATH=/home/${USERNAME}/.local/bin:/home/${USERNAME}/.npm-global/bin:/home/${USERNAME}/.cargo/bin:/home/${USERNAME}/go/bin:/usr/local/go/bin:/usr/local/cargo/bin:${PATH} \
     GOPATH=/home/${USERNAME}/go \
@@ -259,6 +284,7 @@ ENV PATH=/home/${USERNAME}/.local/bin:/home/${USERNAME}/.npm-global/bin:/home/${
     RUSTUP_HOME=/usr/local/rustup \
     NPM_CONFIG_PREFIX=/home/${USERNAME}/.npm-global \
     npm_config_cache=/home/${USERNAME}/.cache/npm \
+    pnpm_config_store_dir=/home/${USERNAME}/.cache/pnpm/store \
     CLAUDE_CONFIG_DIR=/home/${USERNAME}/.claude \
     DISABLE_AUTOUPDATER=1 \
     GH_NO_UPDATE_NOTIFIER=1 \

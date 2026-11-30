@@ -5,6 +5,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/FrontWorksDev/sigil/internal/runner"
 )
 
 // newRepo は、利用者の全体設定に左右されない git リポジトリを作る。
@@ -17,7 +19,7 @@ func newRepo(t *testing.T) (string, Git) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g := Git{R: ExecRunner{}, Root: root, Env: []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1"}}
+	g := Git{R: runner.Exec{}, Root: root, Env: []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1"}}
 	run := func(args ...string) {
 		t.Helper()
 		if _, err := g.Out(nil, args...); err != nil {
@@ -46,7 +48,7 @@ func write(t *testing.T, root, rel, content string) {
 func commitSubmodule(t *testing.T, root string, g Git, rel string) {
 	t.Helper()
 	write(t, root, rel+"/f.txt", "s\n")
-	sg := Git{R: ExecRunner{}, Root: filepath.Join(root, rel), Env: g.Env}
+	sg := Git{R: runner.Exec{}, Root: filepath.Join(root, rel), Env: g.Env}
 	for _, args := range [][]string{
 		{"init", "-q", "-b", "main"}, {"config", "user.name", "t"}, {"config", "user.email", "t@example.com"},
 		{"add", "-A"}, {"commit", "-q", "-m", "s"},

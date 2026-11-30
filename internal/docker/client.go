@@ -2,50 +2,13 @@ package docker
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"io"
-	"os"
-	"os/exec"
 	"strings"
 
 	"github.com/FrontWorksDev/sigil/internal/project"
+	"github.com/FrontWorksDev/sigil/internal/runner"
 )
-
-// Runner は外部コマンドを実行する。終了コードが 0 以外ならエラーを返す。
-// テストでは偽物に差し替え、docker がなくても動くようにする。
-type Runner interface {
-	Run(name string, args []string, stdout, stderr io.Writer) error
-}
-
-// ExecRunner は os/exec で実際にコマンドを実行する Runner。
-// 環境変数はそのまま子プロセスに引き継がれる（docker run -e NAME が値を読むため）。
-type ExecRunner struct{}
-
-func (ExecRunner) Run(name string, args []string, stdout, stderr io.Writer) error {
-	cmd := exec.Command(name, args...)
-	cmd.Stdin = os.Stdin
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
-	return cmd.Run()
-}
-
-// EnvRunner は、sigil の環境に extraEnv を足した環境でコマンドを実行する Runner。
-// シークレットの値を argv ではなく環境で docker に渡すために使う。
-type EnvRunner interface {
-	RunEnv(name string, args, extraEnv []string, stdout, stderr io.Writer) error
-}
-
-// RunEnv は、os.Environ() のあとに extraEnv を足した環境で実行する。
-// 同じ名前があれば後のもの（extraEnv）が勝つ（os/exec は重複する名前の最後の値を使う）。
-func (ExecRunner) RunEnv(name string, args, extraEnv []string, stdout, stderr io.Writer) error {
-	cmd := exec.Command(name, args...)
-	cmd.Env = append(os.Environ(), extraEnv...)
-	cmd.Stdin = os.Stdin
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
-	return cmd.Run()
-}
 
 // State はコンテナの状態。
 type State int
@@ -58,12 +21,12 @@ const (
 
 // Client は docker の操作をまとめる。
 type Client struct {
-	R      Runner
+	R      runner.Runner
 	Stderr io.Writer // docker の標準エラーを見せる先。nil なら捨てる
 }
 
 func (c Client) run(stdout io.Writer, args ...string) error {
-	return c.R.Run("docker", args, stdout, c.Stderr)
+	return c.R.Run("docker", args, runner.Opts{Stdout: stdout, Stderr: c.Stderr})
 }
 
 // Info は、コンテナの状態と、入るときに見るラベル。
@@ -86,7 +49,7 @@ func (c Client) Info(name string) (Info, error) {
 	var out bytes.Buffer
 	args := []string{"ps", "-a", "--filter", "name=" + name,
 		"--format", "{{.Names}}\t{{.State}}\t{{.Label \"" + LayoutLabel + "\"}}\t{{.Label \"" + ClaudeLabel + "\"}}"}
-	if err := c.R.Run("docker", args, &out, nil); err != nil {
+	if err := c.R.Run("docker", args, runner.Opts{Stdout: &out}); err != nil {
 		return Info{}, fmt.Errorf("docker に接続できません。Docker Desktop が起動しているか確認してください（%w）", err)
 	}
 	for _, line := range strings.Split(out.String(), "\n") {
@@ -128,23 +91,15 @@ func (c Client) ReadOnlyMounts(name string) ([]project.Mount, error) {
 
 // ImageExists はイメージがあるかを返す。
 func (c Client) ImageExists(image string) bool {
-	return c.R.Run("docker", []string{"image", "inspect", image}, nil, nil) == nil
+	return c.R.Run("docker", []string{"image", "inspect", image}, runner.Opts{}) == nil
 }
 
 // Create はコンテナを作る。標準出力（コンテナ ID）は捨て、標準エラーは見せる。
 //
-// SecretEnv があれば、値を環境で渡せる EnvRunner で実行する。Runner が EnvRunner でなければ、
-// 値を渡さずに作ると、コンテナに値が届かないことに気づけないので、作らずにエラーにする。
+// SecretEnv（キーチェーンから読んだ値など）は、argv ではなく環境で docker に渡す
+// （argv の -e には名前だけを載せる）。
 func (c Client) Create(s RunSpec) error {
-	if len(s.SecretEnv) == 0 {
-		return c.run(nil, RunArgs(s)...)
-	}
-	er, ok := c.R.(EnvRunner)
-	if !ok {
-		// エラーには値も名前も載せない
-		return errors.New("docker に環境を渡して実行できません（内部エラー）")
-	}
-	return er.RunEnv("docker", RunArgs(s), s.SecretEnv, nil, c.Stderr)
+	return c.R.Run("docker", RunArgs(s), runner.Opts{Env: s.SecretEnv, Stderr: c.Stderr})
 }
 
 // Start は停止中のコンテナを起動する。

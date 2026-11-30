@@ -1,38 +1,21 @@
 package docker
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/FrontWorksDev/sigil/internal/runner"
 )
 
-// TestExecRunnerRunEnvLaterWins は、本物のプロセスで、extraEnv が sigil 自身の環境の同じ名前に勝つことを確かめる。
-// キーチェーンの値がホストのシェルの同じ名前に負けないための前提なので、偽物の Runner ではなく実際に実行する
-// （docker の代わりに env を実行する。docker は要らない）。
-func TestExecRunnerRunEnvLaterWins(t *testing.T) {
-	t.Setenv("SIGIL_TEST_RUNENV", "host")
-	var out bytes.Buffer
-	if err := (ExecRunner{}).RunEnv("/usr/bin/env", nil, []string{"SIGIL_TEST_RUNENV=keychain"}, &out, io.Discard); err != nil {
-		t.Fatal(err)
-	}
-	var got []string
-	for _, line := range strings.Split(out.String(), "\n") {
-		if strings.HasPrefix(line, "SIGIL_TEST_RUNENV=") {
-			got = append(got, line)
-		}
-	}
-	if !reflect.DeepEqual(got, []string{"SIGIL_TEST_RUNENV=keychain"}) {
-		t.Errorf("子プロセスの環境 = %v", got)
-	}
-}
-
 type call struct {
-	name string
-	args []string
+	name  string
+	args  []string
+	env   []string // Opts.Env
+	stdin bool     // Opts.Stdin が渡されたか
 }
 
 // fakeRunner は呼ばれた argv を記録し、順に用意した応答を返す。
@@ -46,15 +29,15 @@ type response struct {
 	err    error
 }
 
-func (f *fakeRunner) Run(name string, args []string, stdout, stderr io.Writer) error {
-	f.calls = append(f.calls, call{name, append([]string(nil), args...)})
+func (f *fakeRunner) Run(name string, args []string, o runner.Opts) error {
+	f.calls = append(f.calls, call{name, append([]string(nil), args...), append([]string(nil), o.Env...), o.Stdin != nil})
 	if len(f.responses) == 0 {
 		return nil
 	}
 	r := f.responses[0]
 	f.responses = f.responses[1:]
-	if stdout != nil {
-		io.WriteString(stdout, r.stdout)
+	if o.Stdout != nil {
+		io.WriteString(o.Stdout, r.stdout)
 	}
 	return r.err
 }
@@ -229,63 +212,61 @@ func TestSetupWakaTimeWritesFromContainerEnv(t *testing.T) {
 	}
 }
 
-// fakeEnvRunner は RunEnv も持つ Runner。RunEnv に渡された環境を記録する。
-type fakeEnvRunner struct {
-	fakeRunner
-	envCalls []call
-	envs     [][]string
-}
-
-func (f *fakeEnvRunner) RunEnv(name string, args, extraEnv []string, stdout, stderr io.Writer) error {
-	f.envCalls = append(f.envCalls, call{name, append([]string(nil), args...)})
-	f.envs = append(f.envs, append([]string(nil), extraEnv...))
-	return nil
-}
-
-func TestCreatePassesSecretEnvToEnvRunner(t *testing.T) {
-	f := &fakeEnvRunner{}
+// SecretEnv は argv ではなく Opts.Env で渡し、標準入力はつながない（issue #24）。
+func TestCreatePassesSecretEnvInOpts(t *testing.T) {
+	f := &fakeRunner{}
 	s := sampleSpec()
 	s.Envs = []string{"A"}
 	s.SecretEnv = []string{"A=v"}
 	if err := (Client{R: f}).Create(s); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.calls) != 0 || len(f.envCalls) != 1 {
-		t.Fatalf("Run = %v, RunEnv = %v", f.calls, f.envCalls)
+	if len(f.calls) != 1 {
+		t.Fatalf("calls = %v", f.calls)
 	}
-	if !reflect.DeepEqual(f.envs[0], []string{"A=v"}) {
-		t.Errorf("extraEnv = %v", f.envs[0])
+	c := f.calls[0]
+	if !reflect.DeepEqual(c.env, []string{"A=v"}) {
+		t.Errorf("Env = %v", c.env)
 	}
-	args := f.envCalls[0].args
+	if c.stdin {
+		t.Error("docker run に標準入力を渡した")
+	}
 	hasE := false
-	for i, a := range args {
+	for i, a := range c.args {
 		// 値は環境で渡す。argv（ps で見える）には載せない
 		if a == "v" || strings.Contains(a, "A=v") {
-			t.Errorf("argv に値がある: %v", args)
+			t.Errorf("argv に値がある: %v", c.args)
 		}
-		if a == "-e" && i+1 < len(args) && args[i+1] == "A" {
+		if a == "-e" && i+1 < len(c.args) && c.args[i+1] == "A" {
 			hasE = true
 		}
 	}
 	if !hasE {
-		t.Errorf("-e A がない: %v", args)
+		t.Errorf("-e A がない: %v", c.args)
 	}
 }
 
-func TestCreateSecretEnvNeedsEnvRunner(t *testing.T) {
+// Client のどの操作も、docker に標準入力を渡さない（issue #24。入力が要るのは docker build だけで、app が明示する）。
+func TestClientNeverPassesStdin(t *testing.T) {
 	f := &fakeRunner{}
-	s := sampleSpec()
-	s.Envs = []string{"A"}
-	s.SecretEnv = []string{"A=v"}
-	err := (Client{R: f}).Create(s)
-	if err == nil {
-		t.Fatal("エラーにならない")
+	c := Client{R: f}
+	c.Info("c")
+	c.ImageExists("i")
+	c.Start("c")
+	c.Remove("c")
+	c.SetupWakaTime("c")
+	c.VolumeExists("v")
+	c.VolumeProject("v")
+	c.CreateVolume("v", "/p")
+	c.RemoveVolumes([]string{"v"})
+	c.ReadOnlyMounts("c")
+	if len(f.calls) < 10 {
+		t.Fatalf("呼び出しが足りない: %v", f.calls)
 	}
-	if strings.Contains(err.Error(), "A=v") {
-		t.Errorf("エラーに値がある: %v", err)
-	}
-	if len(f.calls) != 0 {
-		t.Errorf("docker を呼んだ: %v", f.calls)
+	for _, call := range f.calls {
+		if call.stdin {
+			t.Errorf("標準入力を渡した: %v", call.args)
+		}
 	}
 }
 

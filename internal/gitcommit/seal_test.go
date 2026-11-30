@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/FrontWorksDev/sigil/internal/runner"
 )
 
 // sealSetup は、初回コミット済みのリポジトリで Inspect と TakeSnapshot まで進める。
@@ -254,7 +256,7 @@ func TestSealInitialCommitRace(t *testing.T) {
 // stderrRunner は、stderr に固定の文字列を書いて失敗する偽の Runner。
 type stderrRunner struct{ text string }
 
-func (f stderrRunner) Run(name string, args []string, o RunOpts) error {
+func (f stderrRunner) Run(name string, args []string, o runner.Opts) error {
 	_, _ = io.WriteString(o.Stderr, f.text)
 	return errors.New("exit 1")
 }

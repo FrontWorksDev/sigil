@@ -387,6 +387,7 @@ image/
 internal/
   config/    .sigil / sigil の解析と統合（純粋関数）
   project/   プロジェクトの特定、危険なパスの拒否、コンテナ名、コンテナ内パス、作業フォルダ
+  runner/    外部コマンドの実行（入力・環境変数は明示したときだけ渡す。24 章）
   docker/    run / exec / build / ls の引数組み立てと、終了コードによる状態判定
   approval/  承認記録の読み書きと確認
   secret/    1Password・キーチェーンの参照の解析、優先順位、op run の argv、キーチェーンのパスの確かめと security の出力の解釈
@@ -398,7 +399,7 @@ README.md
 ```
 
 - `go:embed` は親フォルダを参照できないので、`image/` 自体を小さなパッケージにする。書き出すのは埋め込んだファイル（と `sigilcheck/go.mod`）だけなので、`embed.go` やテストはビルドコンテキストに入らない。
-- 外部とのやりとりは `app.Deps` にまとめて差し替えられるようにする: コマンドの実行（docker / git。標準出力と終了コードを返す）、`Exec`、`LookPath`、`Getenv` / `Environ`、`Getwd`、`UserHomeDir`、`/dev/tty` を開く関数、端末かどうかの判定（`os.ModeCharDevice` で、標準ライブラリだけで判定）、`Executable`。
+- 外部とのやりとりは `app.Deps` にまとめて差し替えられるようにする: コマンドの実行（docker / git / delta。`runner.Runner` 1 つ。標準入力は要る呼び出しだけが明示して渡す。24 章）、キーチェーンを読む `security`、ページャー、`Exec`、`LookPath`、`Getenv` / `Environ`、`Getwd`、`UserHomeDir`、`/dev/tty` を開く関数、端末かどうかの判定（`os.ModeCharDevice` で、標準ライブラリだけで判定）、`Executable`。
 - 本物の `Exec` が成功すると戻ってこない。偽物の `Exec` は nil を返すので、呼んだ直後に必ず `return` する。
 
 ## 13. テストの要件
@@ -1435,6 +1436,52 @@ lazy.nvim は、ロックファイル（`lazy-lock.json`）の版でプラグイ
 - パスを使い回す前に `sigil purge` すること（上）。
 - `~/.config` の中のリンクの実体（dotfiles）は、プロジェクトとして開けないこと。以前に開いていたら、そのコンテナとボリュームを `docker rm` / `docker volume rm` で消すこと。
 
+## 24. 外部コマンドの呼び出しと表示の無害化（issue #24 PR 1）
+
+### 問題
+
+- 外部コマンドを呼ぶ仕組みが 2 つあった。`docker.Runner`（`docker.ExecRunner`）は、どの呼び出しにも `os.Stdin` をつないでいた。`project.Resolve` に渡す `git rev-parse --show-toplevel` もこれで呼んでいたので、信頼できないリポジトリの中で動く git に端末の入力が渡っていた。`gitcommit.Runner` は、入力と環境変数を呼ぶ側が明示したときだけ渡す形だった。
+- `ui.Sanitize`（フォルダ名・コンテナ名・状態の表示に使う）は C0 / DEL / C1 しか取り除かず、U+202E（向きの上書き）や U+200B（幅ゼロ）が残った。フォルダ名で見た目を偽れた。
+
+### 外部コマンドの呼び出し: `internal/runner`
+
+```go
+type Opts struct {
+	Env    []string  // os.Environ() の後ろに足す（同じ名前は後のものが勝つ）
+	Stdin  io.Reader // nil なら何もつながない（/dev/null）
+	Stdout io.Writer // nil なら捨てる
+	Stderr io.Writer // nil なら捨てる
+}
+type Runner interface{ Run(name string, args []string, o Opts) error }
+type Exec struct{} // os/exec で実行する本物
+```
+
+- `docker.Client`・`gitcommit.Git`・`gitcommit.RunHook`・`app` は、すべて `runner.Runner` を使う。`app.Deps` も `Runner` 1 つにまとめる（`Cmd` はなくす）。
+- `docker.EnvRunner` はなくす。`docker.Client.Create` は、シークレットの値を `Opts.Env` で渡す（argv には名前だけ。今までどおり）。
+- 入力は、要る呼び出しだけが明示して渡す。洗い出した結果:
+
+| 呼び出し | 入力 | 理由 |
+|---|---|---|
+| `docker build`（`sigil build`） | `os.Stdin` | 利用者が付けた引数で、Dockerfile を標準入力から読むことがある（`sigil build -f - ...`）。利用者が自分で打つコマンドで、ビルドコンテキストはホストのもの |
+| `docker run -d`・`start`・`rm`・`ps`・`image inspect`・`volume ...` | なし | 入力を読まない |
+| `docker exec`（WakaTime の設定。`-i` なし） | なし | `-i` がないので、docker は入力をつながない |
+| `git rev-parse --show-toplevel`（`project.Resolve`） | なし | 入力を読まない。信頼できないリポジトリの中で動くので渡さない |
+| `docker exec -i`（`sigil commit` のフック） | 銘など、sigil が作った内容だけ | 今までどおり |
+| `git`（`sigil commit`）・`delta` | 今までどおり | もともと明示していた |
+
+- 環境変数は今までどおり sigil の環境を引き継ぐ（docker が `-e NAME` の値を読むため）。
+- 次のものは `runner` を通さない:
+  - `syscall.Exec` で置き換える経路（`docker exec`、`op run`）。プロセスそのものを置き換えるので、Runner の形に合わない。
+  - `Deps.Security`（キーチェーンを読む `/usr/bin/security`、19 章）。時間切れ・`Setsid`・空の環境・作業フォルダ `/`・出力の上限という専用の隔離が要り、環境を「足す」`Opts.Env` では表せない。
+  - `Deps.Pager`（`less`）。端末に直接出し、テストでは画面の内容だけを見るため、関数のまま差し替える。
+
+### テスト
+
+- `runner.Exec`: `Stdin` が nil のとき子が端末の入力を読まないこと、`Env` が後ろに足されて勝つこと。
+- `runner.Exec`: 失敗したときのエラーに `Env` の値が出ないこと。
+- `docker.Client`: どの操作も `Stdin` を渡さないこと。`Create` は `SecretEnv` を `Env` で渡し、argv に値がないこと。
+- `app`: `git rev-parse` と、`docker build` 以外の docker の呼び出しに `Stdin` が渡らないこと。`docker build` には（演出あり・なしとも）渡ること。
+
 ## 決定事項
 
 | 日付 | 決定 | 理由 |
@@ -1630,3 +1677,4 @@ lazy.nvim は、ロックファイル（`lazy-lock.json`）の版でプラグイ
 | 2026-11-29 | 上の行を改め、sigil-check はすべてのツールに、本物の HOME ではなく `HOME=/nonexistent` を渡す。wakatime-cli だけは、呼び出しのたびに作る空の一時フォルダを渡し、終わったら消す | コミット後の自動のセキュリティレビュー（MEDIUM）。yarn・pnpm だけ外すのは拒否の一覧で、composer（グローバルのプラグイン）、luarocks（`~/.luarocks` の Lua の設定）など、ほかにも HOME の下の設定からコードを実行しうるものが残った。既定で外す形にする。実機で、全ツールが `HOME=/nonexistent` で版を出すことを確かめたが、wakatime-cli だけは HOME にログのフォルダを作れないと版を出さないので、空のフォルダにする。全ツールに空のフォルダを渡す形も試したが、go が版を出したあと裏でテレメトリーを `~/.config/go` に書き、消したあとにフォルダが残った（`GOTELEMETRY` の環境変数では止まらない）。XDG_* や COMPOSER_HOME は渡さないので、既定の HOME の下になる |
 | 2026-11-29 | Playwright（Chromium）の依存関係を、パッケージ名を明示して apt で入れる（共有ライブラリ 20 個とフォント 3 個）。ブラウザの本体と Firefox / WebKit の依存関係、X サーバー（xvfb）は入れない | issue #50。コンテナの中は root になれず、`npx playwright install-deps` が使えない。ビルドのときに root で実行すると npm のコードを root で動かすので採らない。Playwright のエラーが示した 16 個は既定の headless shell の分だけで、実機で `channel: 'chromium'` が `libatk-bridge-2.0.so.0` の不足で起動しなかったので、ブラウザと同梱の `.so` を `ldd` で調べて 4 個を足した。フォントがないと日本語が豆腐になるので、Playwright の install-deps が入れるものから欧文・日本語・絵文字を選んだ。ブラウザの版は Playwright の版ごとに違うので各プロジェクトで入れ、置き場所はプロジェクトごとのボリューム（21 章）なのでほかのプロジェクトでは実行されない。apt のライブラリは root 所有の場所に入るだけで、共有のボリュームには何も置かない。層の大きさは arm64 で約 250MB。`headless: false` は画面がないので動かないが、要るようになったら別に考える |
 | 2026-11-29 | Playwright の依存関係の apt も、ほかの apt と同じく `ARG SIGIL_REFRESH` より前に置き、`sigil build` では作り直さない。Debian のセキュリティ更新は、土台の `php:cli-trixie` が作り直されて `--pull` で取り直したとき（または `sigil build --no-cache`）に入る | `/code-review` の指摘（nit）。libnss3 などは、Chromium がプロジェクトの開かせる信頼できないページを描画するときに使うので、更新の遅れの影響はほかの apt より大きい。ただ、遅れるのは既存の apt も同じで、毎回 `apt-get upgrade` する形はビルドが遅くなり、全部の apt に関わるので、この issue では変えず、issue #51 で考える（利用者の判断） |
+| 2026-11-30 | 外部コマンドの実行を `internal/runner`（`Runner` / `Opts` / `Exec`）1 つにまとめ、`docker.Runner`・`docker.EnvRunner`・`gitcommit.Runner` と `app.Deps.Cmd` をなくす。標準入力は、要る呼び出しが明示したときだけ渡し、渡すのは `docker build` だけにする | issue #24。`docker.ExecRunner` がいつも `os.Stdin` をつないでいて、信頼できないリポジトリの中で動く git にも端末の入力が渡っていた。`docker build` は、利用者が付けた `-f -` で Dockerfile を標準入力から読むことがあるので渡す（利用者の判断）。`Deps.Security`（時間切れ・`Setsid`・空の環境という専用の隔離が要る）、`Deps.Pager`、`syscall.Exec` の経路は、形が合わないので別にしておく。24 章 |

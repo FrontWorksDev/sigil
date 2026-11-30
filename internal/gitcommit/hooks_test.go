@@ -10,6 +10,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/FrontWorksDev/sigil/internal/runner"
 )
 
 func writeExec(t *testing.T, path, content string, mode os.FileMode) {
@@ -110,10 +112,10 @@ func TestHookExecArgs(t *testing.T) {
 type hookRecorder struct {
 	name string
 	args []string
-	o    RunOpts
+	o    runner.Opts
 }
 
-func (f *hookRecorder) Run(name string, args []string, o RunOpts) error {
+func (f *hookRecorder) Run(name string, args []string, o runner.Opts) error {
 	f.name, f.args, f.o = name, args, o
 	return nil
 }

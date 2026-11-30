@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/FrontWorksDev/sigil/internal/runner"
 	"github.com/FrontWorksDev/sigil/internal/ui"
 )
 
@@ -97,7 +98,7 @@ func (u Upstream) PrePushInput(r Repo, head string) string {
 func Push(g Git, u Upstream, commit string, stdout, stderr io.Writer) error {
 	args := append([]string{"-C", g.Root}, SafeConfig...)
 	args = append(args, "push", "--no-verify", "--recurse-submodules=no", u.Remote, commit+":"+u.MergeRef)
-	err := g.R.Run("git", args, RunOpts{Env: g.Env, Stdout: stdout, Stderr: ui.NewEscapeWriter(stderr)})
+	err := g.R.Run("git", args, runner.Opts{Env: g.Env, Stdout: stdout, Stderr: ui.NewEscapeWriter(stderr)})
 	if err != nil {
 		return fmt.Errorf("git push に失敗しました: %s", ui.EscapeLine(err.Error()))
 	}

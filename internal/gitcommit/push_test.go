@@ -8,13 +8,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/FrontWorksDev/sigil/internal/runner"
 )
 
 // newBareOrigin は一時フォルダに bare リポジトリを作り、repo の origin にする。
 func newBareOrigin(t *testing.T, g Git) (string, Git) {
 	t.Helper()
 	bare := t.TempDir()
-	bg := Git{R: ExecRunner{}, Root: bare, Env: g.Env}
+	bg := Git{R: runner.Exec{}, Root: bare, Env: g.Env}
 	if out, err := exec.Command("git", "init", "--bare", "-q", "-b", "main", bare).CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
@@ -220,7 +222,7 @@ func TestPushSealedCommitNotHEAD(t *testing.T) {
 // pushRecorder は git の呼び出しを記録するだけの偽物。
 type pushRecorder struct{ args []string }
 
-func (p *pushRecorder) Run(_ string, args []string, _ RunOpts) error {
+func (p *pushRecorder) Run(_ string, args []string, _ runner.Opts) error {
 	p.args = append([]string(nil), args...)
 	return nil
 }

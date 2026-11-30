@@ -204,6 +204,11 @@ func realTemp(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Resolve は上の階層の .git も見るので、一時フォルダの上に .git があると前提が崩れる
+	// （TMPDIR をリポジトリの中にした環境など）。分かりにくい失敗にせず、理由を出して飛ばす
+	if top, ok := findRepoTop(d); ok {
+		t.Skipf("一時フォルダ %s の上に .git（%s）があるので、このテストは実行できません", d, top)
+	}
 	return d
 }
 
@@ -291,6 +296,76 @@ func TestResolveIgnoresGitConfig(t *testing.T) {
 		if p.Root != dir {
 			t.Errorf("Root = %q, want %q", p.Root, dir)
 		}
+	}
+}
+
+// ほかのユーザーが作った .git は使わず、cwd をプロジェクトにする（git の safe.directory と同じ考え）。
+// /Users/Shared や /private/tmp のような、誰でも書けるフォルダに .git を置かれると、
+// その下で sigil を実行したときに、フォルダ全体を書き込み可能でマウントさせられるため。
+func TestResolveIgnoresForeignOwnedGit(t *testing.T) {
+	base := realTemp(t)
+	shared := filepath.Join(base, "shared")
+	mine := filepath.Join(shared, "myproj")
+	mustMkdir(t, filepath.Join(shared, ".git"))
+	mustMkdir(t, mine)
+	old := getuid
+	getuid = func() int { return os.Getuid() + 1 }
+	defer func() { getuid = old }()
+	p, err := Resolve(mine, "/nonexistent-home", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Root != mine {
+		t.Errorf("Root = %q, want %q", p.Root, mine)
+	}
+	// .git の中で実行したときも同じ
+	if top, ok := findRepoTop(filepath.Join(shared, ".git")); ok || top != filepath.Join(shared, ".git") {
+		t.Errorf("findRepoTop(.git の中) = (%q, %v)", top, ok)
+	}
+}
+
+// ほかのユーザーが置いた .git のリンクは、先が自分のものでも使わない（自動のセキュリティレビューの指摘）。
+// リンク先だけを見ると、/Users/Shared/.git を自分のリポジトリの .git へのリンクにされたとき、通ってしまうため。
+func TestResolveIgnoresForeignGitLink(t *testing.T) {
+	base := realTemp(t)
+	shared := filepath.Join(base, "shared")
+	mine := filepath.Join(shared, "myproj")
+	repo := filepath.Join(base, "repo")
+	mustMkdir(t, filepath.Join(repo, ".git"))
+	mustMkdir(t, mine)
+	if err := os.Symlink(filepath.Join(repo, ".git"), filepath.Join(shared, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	// リンクそのものだけを、ほかのユーザーのものとみなす（テストでは chown できないため）
+	old := ownedByMe
+	ownedByMe = func(fi os.FileInfo) bool { return fi.Mode()&os.ModeSymlink == 0 && old(fi) }
+	defer func() { ownedByMe = old }()
+	p, err := Resolve(mine, "/nonexistent-home", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Root != mine {
+		t.Errorf("Root = %q, want %q", p.Root, mine)
+	}
+}
+
+// 先のない .git のリンクは .git とみなさない。読み取り専用マウント（HasGit、os.Stat）と判定をそろえ、
+// マウントされない .git でプロジェクトを決めないため（消されると、プロジェクトが上に広がる）。
+func TestResolveSkipsDanglingGitLink(t *testing.T) {
+	base := realTemp(t)
+	proj := filepath.Join(base, "proj")
+	sub := filepath.Join(proj, "sub")
+	mustMkdir(t, filepath.Join(proj, ".git"))
+	mustMkdir(t, sub)
+	if err := os.Symlink(filepath.Join(base, "nowhere"), filepath.Join(sub, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	p, err := Resolve(sub, "/nonexistent-home", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Root != proj {
+		t.Errorf("Root = %q, want %q", p.Root, proj)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 // Project は 1 つのプロジェクトと、それに対応するコンテナの情報。
@@ -341,14 +342,29 @@ func Resolve(cwd, home string, extra []string) (Project, error) {
 // コンテナのコードが .git を書き換えても、cwd と関係のない場所をプロジェクトにはできない。
 // プロジェクトの最上位の .git は読み取り専用でマウントしている（8 章）ので、コンテナから消して
 // 上の階層をプロジェクトにすることもできない。
+//
+// .git は、リンクそのもの（os.Lstat）とリンク先（os.Stat）の両方を確かめる（checkGit）。
+//   - 先のないリンクは .git と数えない。読み取り専用マウントを付けるかの判定（app の HasGit、os.Stat）と
+//     そろえ、マウントされない .git でプロジェクトを決めないため。
+//   - 最初に見つけた .git が、リンクそのものかリンク先のどちらかでも自分のものでなければ、それより上は見ずに
+//     dir を返す（git の safe.directory と同じ考え）。/Users/Shared や /private/tmp のような誰でも書ける
+//     フォルダに、ほかのユーザーが .git を置くと、その下で実行したときにフォルダ全体を書き込み可能で
+//     マウントさせられるため（/code-review の指摘）。リンク先だけを見ると、自分のリポジトリの .git への
+//     リンクを置かれたときに通ってしまう（自動のセキュリティレビューの指摘）。
 func findRepoTop(dir string) (string, bool) {
 	for p := dir; ; {
 		if filepath.Base(p) == ".git" {
 			// .git の中では、その親がリポジトリの最上位
+			if checkGit(p) != gitMine {
+				return dir, false
+			}
 			return filepath.Dir(p), true
 		}
-		if _, err := os.Lstat(filepath.Join(p, ".git")); err == nil {
+		switch checkGit(filepath.Join(p, ".git")) {
+		case gitMine:
 			return p, true
+		case gitForeign:
+			return dir, false
 		}
 		parent := filepath.Dir(p)
 		if parent == p {
@@ -356,6 +372,50 @@ func findRepoTop(dir string) (string, bool) {
 		}
 		p = parent
 	}
+}
+
+type gitState int
+
+const (
+	gitNone    gitState = iota // ない、または先のないリンク（上の階層を探し続ける）
+	gitMine                    // リンクそのものもリンク先も自分のもの
+	gitForeign                 // どちらかが自分のものでない、または確かめられない
+)
+
+// checkGit は path（.git）を、リンクそのものとリンク先の両方の持ち主で判定する。
+func checkGit(path string) gitState {
+	li, err := os.Lstat(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return gitNone
+		}
+		return gitForeign
+	}
+	if !ownedByMe(li) {
+		return gitForeign
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			// 自分の、先のないリンク。マウントされないので .git と数えない
+			return gitNone
+		}
+		return gitForeign
+	}
+	if !ownedByMe(fi) {
+		return gitForeign
+	}
+	return gitMine
+}
+
+// getuid は os.Getuid。テストで、ほかのユーザーのものとみなさせるために差し替える。
+var getuid = os.Getuid
+
+// ownedByMe は、fi の持ち主が sigil を実行しているユーザーかを返す。分からなければ false（安全側）。
+// テストで、リンクだけをほかのユーザーのものとみなさせるために差し替えられるよう、変数にする。
+var ownedByMe = func(fi fs.FileInfo) bool {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && int(st.Uid) == getuid()
 }
 
 // Workdir は、ホストの cwd に対応するコンテナ内の作業フォルダを返す。

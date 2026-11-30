@@ -166,6 +166,16 @@ func realTemp(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// project.Resolve は上の階層の .git も見るので、一時フォルダの上に .git があると前提が崩れる
+	// （TMPDIR をリポジトリの中にした環境など）。分かりにくい失敗にせず、理由を出して飛ばす
+	for p := d; ; p = filepath.Dir(p) {
+		if _, err := os.Stat(filepath.Join(p, ".git")); err == nil {
+			t.Skipf("一時フォルダ %s の上に .git（%s）があるので、このテストは実行できません", d, p)
+		}
+		if filepath.Dir(p) == p {
+			break
+		}
+	}
 	return d
 }
 

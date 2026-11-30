@@ -23,7 +23,7 @@ func Escape(s string) string {
 			b.WriteByte(byte(r) + '@')
 		case r == 0x7f:
 			b.WriteString("^?")
-		case !unicode.IsPrint(r) && (!unicode.IsSpace(r) || r == 0x85 || r == 0x2028 || r == 0x2029):
+		case unsafeRune(r):
 			// C1 や U+202E（向きの上書き）、U+200B（幅ゼロ）など。見た目を偽装できるため明示する
 			fmt.Fprintf(&b, "<U+%04X>", r)
 		default:
@@ -31,6 +31,21 @@ func Escape(s string) string {
 		}
 	}
 	return b.String()
+}
+
+// unsafeRune は、端末にそのまま出してはいけない文字かを返す。改行とタブも含む。
+// Escape（見える形に直す）と Sanitize（取り除く）の基準をここ 1 か所にし、ずれないようにする
+// （以前は Sanitize が C0 / DEL / C1 しか見ず、向きの書式文字でフォルダ名の見た目を偽れた。issue #24）。
+// 印字できる空白（U+00A0、U+3000 など）は残す。行や段落の区切り（U+0085、U+2028、U+2029）は、
+// 空白の扱いでも改行として働くので、危険な側に入れる。
+func unsafeRune(r rune) bool {
+	switch {
+	case r < 0x20 || r == 0x7f:
+		return true
+	case !unicode.IsPrint(r) && (!unicode.IsSpace(r) || r == 0x85 || r == 0x2028 || r == 0x2029):
+		return true
+	}
+	return false
 }
 
 // EscapeLine は Escape に加えて、改行とタブも見える形にする。

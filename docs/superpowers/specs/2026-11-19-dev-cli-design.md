@@ -1475,12 +1475,18 @@ type Exec struct{} // os/exec で実行する本物
   - `Deps.Security`（キーチェーンを読む `/usr/bin/security`、19 章）。時間切れ・`Setsid`・空の環境・作業フォルダ `/`・出力の上限という専用の隔離が要り、環境を「足す」`Opts.Env` では表せない。
   - `Deps.Pager`（`less`）。端末に直接出し、テストでは画面の内容だけを見るため、関数のまま差し替える。
 
+### 表示の無害化: `ui.Sanitize`
+
+- `ui.Escape` が見える形に直す文字（C0・DEL・C1、印字できない書式文字や区切り文字。U+202E、U+200B、U+2028、U+0085 など）を、改行・タブも含めてすべて取り除く。基準を `Escape` と 1 か所で共有し、ずれないようにする。
+- 印字できる空白（U+00A0、U+3000 など）は `Escape` と同じく残す。
+
 ### テスト
 
 - `runner.Exec`: `Stdin` が nil のとき子が端末の入力を読まないこと、`Env` が後ろに足されて勝つこと。
 - `runner.Exec`: 失敗したときのエラーに `Env` の値が出ないこと。
 - `docker.Client`: どの操作も `Stdin` を渡さないこと。`Create` は `SecretEnv` を `Env` で渡し、argv に値がないこと。
 - `app`: `git rev-parse` と、`docker build` 以外の docker の呼び出しに `Stdin` が渡らないこと。`docker build` には（演出あり・なしとも）渡ること。
+- `ui.Sanitize`: U+202E・U+200B・U+2028・U+0085・改行・タブが消え、U+3000 や日本語が残ること。
 
 ## 決定事項
 
@@ -1678,3 +1684,4 @@ type Exec struct{} // os/exec で実行する本物
 | 2026-11-29 | Playwright（Chromium）の依存関係を、パッケージ名を明示して apt で入れる（共有ライブラリ 20 個とフォント 3 個）。ブラウザの本体と Firefox / WebKit の依存関係、X サーバー（xvfb）は入れない | issue #50。コンテナの中は root になれず、`npx playwright install-deps` が使えない。ビルドのときに root で実行すると npm のコードを root で動かすので採らない。Playwright のエラーが示した 16 個は既定の headless shell の分だけで、実機で `channel: 'chromium'` が `libatk-bridge-2.0.so.0` の不足で起動しなかったので、ブラウザと同梱の `.so` を `ldd` で調べて 4 個を足した。フォントがないと日本語が豆腐になるので、Playwright の install-deps が入れるものから欧文・日本語・絵文字を選んだ。ブラウザの版は Playwright の版ごとに違うので各プロジェクトで入れ、置き場所はプロジェクトごとのボリューム（21 章）なのでほかのプロジェクトでは実行されない。apt のライブラリは root 所有の場所に入るだけで、共有のボリュームには何も置かない。層の大きさは arm64 で約 250MB。`headless: false` は画面がないので動かないが、要るようになったら別に考える |
 | 2026-11-29 | Playwright の依存関係の apt も、ほかの apt と同じく `ARG SIGIL_REFRESH` より前に置き、`sigil build` では作り直さない。Debian のセキュリティ更新は、土台の `php:cli-trixie` が作り直されて `--pull` で取り直したとき（または `sigil build --no-cache`）に入る | `/code-review` の指摘（nit）。libnss3 などは、Chromium がプロジェクトの開かせる信頼できないページを描画するときに使うので、更新の遅れの影響はほかの apt より大きい。ただ、遅れるのは既存の apt も同じで、毎回 `apt-get upgrade` する形はビルドが遅くなり、全部の apt に関わるので、この issue では変えず、issue #51 で考える（利用者の判断） |
 | 2026-11-30 | 外部コマンドの実行を `internal/runner`（`Runner` / `Opts` / `Exec`）1 つにまとめ、`docker.Runner`・`docker.EnvRunner`・`gitcommit.Runner` と `app.Deps.Cmd` をなくす。標準入力は、要る呼び出しが明示したときだけ渡し、渡すのは `docker build` だけにする | issue #24。`docker.ExecRunner` がいつも `os.Stdin` をつないでいて、信頼できないリポジトリの中で動く git にも端末の入力が渡っていた。`docker build` は、利用者が付けた `-f -` で Dockerfile を標準入力から読むことがあるので渡す（利用者の判断）。`Deps.Security`（時間切れ・`Setsid`・空の環境という専用の隔離が要る）、`Deps.Pager`、`syscall.Exec` の経路は、形が合わないので別にしておく。24 章 |
+| 2026-11-30 | `ui.Sanitize` は、`ui.Escape` が見える形に直す文字を、改行・タブも含めてすべて取り除く。判定は `unsafeRune` 1 か所で共有する | issue #24。`Sanitize` は C0 / DEL / C1 しか取り除かず、U+202E や U+200B でフォルダ名・コンテナ名の見た目を偽れた。レビューの (d) で、異体字セレクタ・結合文字（Mn）や、見えないハングルの埋め字（U+3164 など）は `unicode.IsPrint` が印字できるとするので、`Escape` でも直らないことが分かった。基準を広げると `Escape` の表示（git の出力など）にも効くので、この PR では基準を共有するところまでにし、別の issue で扱う |

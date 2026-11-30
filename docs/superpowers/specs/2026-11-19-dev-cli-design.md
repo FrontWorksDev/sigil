@@ -85,7 +85,7 @@ examples/             設定ファイルのひな形
 
 ## 5. プロジェクトの特定
 
-1. カレントディレクトリ（シンボリックリンク解決済み）から `git rev-parse --show-toplevel` でリポジトリの最上位を探す。git リポジトリでなければ、カレントディレクトリそのもの。結果もシンボリックリンクを解決する。
+1. カレントディレクトリ（シンボリックリンク解決済み）から上へ `.git`（フォルダでもファイルでもよい）を探し、最初に見つかった場所をリポジトリの最上位にする。`.git` の中で実行したときは、その親。見つからなければ、カレントディレクトリそのもの。結果もシンボリックリンクを解決する。git は呼ばず、`.git` の中身（`core.worktree`、`gitdir:`）も読まない（24 章）。
 2. **次の場所は拒否する**（エラーで終了し、docker を一切呼ばない）:
    - `/`、`/Users`、`/home`、ホームディレクトリそのもの
    - ホームディレクトリを含むフォルダ（ホームがその配下にある）
@@ -1465,7 +1465,6 @@ type Exec struct{} // os/exec で実行する本物
 | `docker build`（`sigil build`） | `os.Stdin` | 利用者が付けた引数で、Dockerfile を標準入力から読むことがある（`sigil build -f - ...`）。利用者が自分で打つコマンドで、ビルドコンテキストはホストのもの |
 | `docker run -d`・`start`・`rm`・`ps`・`image inspect`・`volume ...` | なし | 入力を読まない |
 | `docker exec`（WakaTime の設定。`-i` なし） | なし | `-i` がないので、docker は入力をつながない |
-| `git rev-parse --show-toplevel`（`project.Resolve`） | なし | 入力を読まない。信頼できないリポジトリの中で動くので渡さない |
 | `docker exec -i`（`sigil commit` のフック） | 銘など、sigil が作った内容だけ | 今までどおり |
 | `git`（`sigil commit`）・`delta` | 今までどおり | もともと明示していた |
 
@@ -1474,6 +1473,16 @@ type Exec struct{} // os/exec で実行する本物
   - `syscall.Exec` で置き換える経路（`docker exec`、`op run`）。プロセスそのものを置き換えるので、Runner の形に合わない。
   - `Deps.Security`（キーチェーンを読む `/usr/bin/security`、19 章）。時間切れ・`Setsid`・空の環境・作業フォルダ `/`・出力の上限という専用の隔離が要り、環境を「足す」`Opts.Env` では表せない。
   - `Deps.Pager`（`less`）。端末に直接出し、テストでは画面の内容だけを見るため、関数のまま差し替える。
+
+### プロジェクトの特定に git を使わない
+
+設計段階のセキュリティレビュー（下）で、以前からの穴が見つかった。`project.Resolve` は `git rev-parse --show-toplevel` の答えをそのままプロジェクトにしていた。git の答えは `.git/config` の `core.worktree` や、`.git` ファイルの `gitdir:` で変えられ、どちらもコンテナのコードが書ける。`core.worktree` に `~/Documents/github.com` のような、ほかのプロジェクトを含むフォルダを書くと、次の `sigil` でそこを書き込み可能でマウントさせられた（一時フォルダで再現した。`gitcommit.SafeConfig` を付けても変わらない）。最上位の `.git` は読み取り専用なので書き換えられないが、git リポジトリではないプロジェクトでは最上位に `.git` を新しく作れ、リポジトリでもサブフォルダ（`packages/foo` など）に `.git` を作れば、利用者がそこで `sigil` を実行したときに効いた。
+
+- `project.Resolve` は git を呼ばず、カレントディレクトリから上へ `.git` を探す（5 章）。プロジェクトは必ずカレントディレクトリかその上になる。
+- 上の階層をプロジェクトにさせる経路もない。プロジェクトの最上位の `.git` は読み取り専用でマウントしている（8 章）ので、コンテナから消せない。サブフォルダに `.git` を作ると、そこで実行したときのプロジェクトは狭くなる（安全側）。
+- 信頼できないリポジトリの中で外部コマンドを動かさなくなる。sigil の環境（op run のあとはシークレットを含む）を git に渡すこともなくなる。
+- `sigil commit` の `gitcommit.Inspect` は、git の最上位がプロジェクトの `Root` と一致することを別に確かめているので、`core.worktree` でずらしたリポジトリでは止まる（今までどおり）。
+- 挙動の違い（受け入れる）: `core.worktree` を使った正当な構成では、`.git` のある場所がプロジェクトになる。`GIT_DIR` などの環境変数は見ない。`safe.directory` で git が失敗するリポジトリのサブフォルダでは、以前はサブフォルダがプロジェクトになったが、最上位になる。
 
 ### 表示の無害化: `ui.Sanitize`
 
@@ -1485,7 +1494,8 @@ type Exec struct{} // os/exec で実行する本物
 - `runner.Exec`: `Stdin` が nil のとき子が端末の入力を読まないこと、`Env` が後ろに足されて勝つこと。
 - `runner.Exec`: 失敗したときのエラーに `Env` の値が出ないこと。
 - `docker.Client`: どの操作も `Stdin` を渡さないこと。`Create` は `SecretEnv` を `Env` で渡し、argv に値がないこと。
-- `app`: `git rev-parse` と、`docker build` 以外の docker の呼び出しに `Stdin` が渡らないこと。`docker build` には（演出あり・なしとも）渡ること。
+- `app`: `docker build` 以外の呼び出しに `Stdin` が渡らず、git を呼ばないこと。`docker build` には（演出あり・なしとも）渡ること。
+- `project.Resolve`: サブフォルダ・`.git` の中から最上位を見つけること。`.git` ファイル、近いほうが勝つこと。`.git/config` の `core.worktree` や、ほかを指す `gitdir:` に左右されないこと。
 - `ui.Sanitize`: U+202E・U+200B・U+2028・U+0085・改行・タブが消え、U+3000 や日本語が残ること。
 
 ## 決定事項
@@ -1684,4 +1694,6 @@ type Exec struct{} // os/exec で実行する本物
 | 2026-11-29 | Playwright（Chromium）の依存関係を、パッケージ名を明示して apt で入れる（共有ライブラリ 20 個とフォント 3 個）。ブラウザの本体と Firefox / WebKit の依存関係、X サーバー（xvfb）は入れない | issue #50。コンテナの中は root になれず、`npx playwright install-deps` が使えない。ビルドのときに root で実行すると npm のコードを root で動かすので採らない。Playwright のエラーが示した 16 個は既定の headless shell の分だけで、実機で `channel: 'chromium'` が `libatk-bridge-2.0.so.0` の不足で起動しなかったので、ブラウザと同梱の `.so` を `ldd` で調べて 4 個を足した。フォントがないと日本語が豆腐になるので、Playwright の install-deps が入れるものから欧文・日本語・絵文字を選んだ。ブラウザの版は Playwright の版ごとに違うので各プロジェクトで入れ、置き場所はプロジェクトごとのボリューム（21 章）なのでほかのプロジェクトでは実行されない。apt のライブラリは root 所有の場所に入るだけで、共有のボリュームには何も置かない。層の大きさは arm64 で約 250MB。`headless: false` は画面がないので動かないが、要るようになったら別に考える |
 | 2026-11-29 | Playwright の依存関係の apt も、ほかの apt と同じく `ARG SIGIL_REFRESH` より前に置き、`sigil build` では作り直さない。Debian のセキュリティ更新は、土台の `php:cli-trixie` が作り直されて `--pull` で取り直したとき（または `sigil build --no-cache`）に入る | `/code-review` の指摘（nit）。libnss3 などは、Chromium がプロジェクトの開かせる信頼できないページを描画するときに使うので、更新の遅れの影響はほかの apt より大きい。ただ、遅れるのは既存の apt も同じで、毎回 `apt-get upgrade` する形はビルドが遅くなり、全部の apt に関わるので、この issue では変えず、issue #51 で考える（利用者の判断） |
 | 2026-11-30 | 外部コマンドの実行を `internal/runner`（`Runner` / `Opts` / `Exec`）1 つにまとめ、`docker.Runner`・`docker.EnvRunner`・`gitcommit.Runner` と `app.Deps.Cmd` をなくす。標準入力は、要る呼び出しが明示したときだけ渡し、渡すのは `docker build` だけにする | issue #24。`docker.ExecRunner` がいつも `os.Stdin` をつないでいて、信頼できないリポジトリの中で動く git にも端末の入力が渡っていた。`docker build` は、利用者が付けた `-f -` で Dockerfile を標準入力から読むことがあるので渡す（利用者の判断）。`Deps.Security`（時間切れ・`Setsid`・空の環境という専用の隔離が要る）、`Deps.Pager`、`syscall.Exec` の経路は、形が合わないので別にしておく。24 章 |
+| 2026-11-30 | `project.Resolve` は `git rev-parse --show-toplevel` を使わず、カレントディレクトリから上へ `.git` を探して最上位を決める | 24 章の設計段階のセキュリティレビュー（HIGH）。git の答えは `core.worktree` や `gitdir:` で変えられ、git リポジトリではないプロジェクトや、サブフォルダの `.git` で、ほかのプロジェクトを含むフォルダを書き込み可能でマウントさせられた（以前からの穴。一時フォルダで再現した）。git の答えを確かめる案より仕組みが小さく、信頼できないリポジトリで外部コマンドを動かさずに済み、git にシークレットを含む環境を渡すこと（レビュー e）もなくなる（利用者の判断）。同じ呼び出しを変える PR 1 に、別のコミットで入れる（利用者の判断）。`core.worktree` を使った正当な構成では `.git` のある場所がプロジェクトになるが、受け入れる |
 | 2026-11-30 | `ui.Sanitize` は、`ui.Escape` が見える形に直す文字を、改行・タブも含めてすべて取り除く。判定は `unsafeRune` 1 か所で共有する | issue #24。`Sanitize` は C0 / DEL / C1 しか取り除かず、U+202E や U+200B でフォルダ名・コンテナ名の見た目を偽れた。レビューの (d) で、異体字セレクタ・結合文字（Mn）や、見えないハングルの埋め字（U+3164 など）は `unicode.IsPrint` が印字できるとするので、`Escape` でも直らないことが分かった。基準を広げると `Escape` の表示（git の出力など）にも効くので、この PR では基準を共有するところまでにし、別の issue で扱う |
+| 2026-11-30 | 24 章の設計段階のセキュリティレビューのほかの指摘: `docker build` の標準入力（T3）は受け入れる。`.sigil` / `.env` から `docker build` の引数を足す経路はない。標準入力を外したほかの docker の呼び出し（T5）は、入力を読まず、資格情報のヘルパーも端末を使わないので、問題ない。`runner.Exec` のエラーに `Env` の値が出ないことをテストする（T4）。`rev-parse` に `SafeConfig` や最小の環境を付ける案（T2、e）は、git を呼ばなくなったので要らない | 指摘ごとに、対応したか、当てはまらない理由を残す（CLAUDE.md） |

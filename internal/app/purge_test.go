@@ -181,7 +181,6 @@ func TestPurgeEscapesDisplay(t *testing.T) {
 	e.proj = filepath.Join(filepath.Dir(e.proj), "pro\u202ej")
 	e.cwd = e.proj
 	mustMkdir(t, filepath.Join(e.proj, ".git"))
-	e.runner.on("git -C", e.proj+"\n", nil)
 	e.allVolumes()
 	e.tty = "n\n"
 	if code := e.run("purge"); code != 0 {

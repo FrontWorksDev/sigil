@@ -1,7 +1,6 @@
 package project
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -93,9 +92,8 @@ func TestResolveRejectsColonInPath(t *testing.T) {
 	base := realTemp(t)
 	for _, rel := range []string{"a:b/proj", "proj:x"} {
 		dir := filepath.Join(base, rel)
-		mustMkdir(t, dir)
-		git := func(string) (string, error) { return dir, nil }
-		_, err := Resolve(dir, "/nonexistent-home", nil, git)
+		mustMkdir(t, filepath.Join(dir, ".git"))
+		_, err := Resolve(dir, "/nonexistent-home", nil)
 		if err == nil || !strings.Contains(err.Error(), `":"`) {
 			t.Errorf("%s: err = %v", rel, err)
 		}
@@ -173,8 +171,7 @@ func TestResolveRejectsCaseVariantOfHome(t *testing.T) {
 	home := filepath.Join(base, "Home")
 	mustMkdir(t, home)
 	lower := filepath.Join(base, "home") // 大文字小文字を区別しないファイルシステムでは同じ場所
-	noGit := func(string) (string, error) { return "", errors.New("no") }
-	if _, err := Resolve(lower, home, nil, noGit); err == nil {
+	if _, err := Resolve(lower, home, nil); err == nil {
 		t.Error("大文字小文字を変えたホームが通ってしまう")
 	}
 }
@@ -183,14 +180,13 @@ func TestResolveRejectsFolderOfRepos(t *testing.T) {
 	base := realTemp(t)
 	mustMkdir(t, filepath.Join(base, "src", "repo-a", ".git"))
 	mustMkdir(t, filepath.Join(base, "src", "notes"))
-	noGit := func(string) (string, error) { return "", errors.New("not a git repo") }
-	_, err := Resolve(filepath.Join(base, "src"), "/nonexistent-home", nil, noGit)
+	_, err := Resolve(filepath.Join(base, "src"), "/nonexistent-home", nil)
 	if err == nil || !strings.Contains(err.Error(), "repo-a") {
 		t.Errorf("git ではないフォルダの中のリポジトリを拒否しない: %v", err)
 	}
 	// git リポジトリの中なら、入れ子のリポジトリがあっても使える（モノレポなど）
-	git := func(string) (string, error) { return filepath.Join(base, "src"), nil }
-	if _, err := Resolve(filepath.Join(base, "src"), "/nonexistent-home", nil, git); err != nil {
+	mustMkdir(t, filepath.Join(base, "src", ".git"))
+	if _, err := Resolve(filepath.Join(base, "src"), "/nonexistent-home", nil); err != nil {
 		t.Errorf("git リポジトリなのに拒否した: %v", err)
 	}
 }
@@ -221,9 +217,7 @@ func TestResolveFollowsSymlinks(t *testing.T) {
 	if err := os.Symlink(real, link); err != nil {
 		t.Fatal(err)
 	}
-	noGit := func(string) (string, error) { return "", errors.New("not a git repo") }
-
-	p, err := Resolve(filepath.Join(link, "sub"), "/nonexistent-home", nil, noGit)
+	p, err := Resolve(filepath.Join(link, "sub"), "/nonexistent-home", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,42 +226,87 @@ func TestResolveFollowsSymlinks(t *testing.T) {
 	}
 }
 
-func TestResolveUsesGitTopTrimmed(t *testing.T) {
+// リポジトリの中のどこで実行しても、.git のある最上位がプロジェクトになる。
+func TestResolveFindsRepoTop(t *testing.T) {
 	base := realTemp(t)
-	sub := filepath.Join(base, "web", "src")
-	if err := os.MkdirAll(sub, 0o755); err != nil {
+	proj := filepath.Join(base, "proj")
+	sub := filepath.Join(proj, "web", "src")
+	mustMkdir(t, sub)
+	mustMkdir(t, filepath.Join(proj, ".git", "hooks"))
+	for _, cwd := range []string{proj, sub, filepath.Join(proj, ".git", "hooks")} {
+		p, err := Resolve(cwd, "/nonexistent-home", nil)
+		if err != nil {
+			t.Fatalf("%s: %v", cwd, err)
+		}
+		if p.Root != proj {
+			t.Errorf("%s: Root = %q, want %q", cwd, p.Root, proj)
+		}
+	}
+}
+
+// .git がファイル（git worktree、サブモジュール）でも、それがある場所を最上位にする。
+// 近いほうが勝つので、サブモジュールの中ではサブモジュールがプロジェクトになる（git と同じ）。
+func TestResolveGitFileAndNearestWins(t *testing.T) {
+	base := realTemp(t)
+	proj := filepath.Join(base, "proj")
+	mod := filepath.Join(proj, "mod")
+	mustMkdir(t, filepath.Join(proj, ".git"))
+	mustMkdir(t, filepath.Join(mod, "x"))
+	if err := os.WriteFile(filepath.Join(mod, ".git"), []byte("gitdir: ../.git/modules/mod\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	var gotDir string
-	git := func(dir string) (string, error) { gotDir = dir; return base + "\n", nil }
-
-	p, err := Resolve(sub, "/nonexistent-home", nil, git)
+	p, err := Resolve(filepath.Join(mod, "x"), "/nonexistent-home", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if gotDir != sub {
-		t.Errorf("git に渡したフォルダ = %q", gotDir)
+	if p.Root != mod {
+		t.Errorf("Root = %q, want %q", p.Root, mod)
 	}
-	if p.Root != base {
-		t.Errorf("Root = %q, want %q", p.Root, base)
+}
+
+// 回帰テスト（issue #24 の設計段階のセキュリティレビュー）: 以前は git rev-parse --show-toplevel の
+// 結果をプロジェクトにしていたので、コンテナのコードが .git/config に core.worktree を書くと、
+// 次の sigil で、ほかのプロジェクトを含む任意のフォルダを書き込み可能でマウントさせられた。
+// git を呼ばず、.git のある場所で決めるので、.git の中身には左右されない。
+func TestResolveIgnoresGitConfig(t *testing.T) {
+	base := realTemp(t)
+	proj := filepath.Join(base, "src", "proj")
+	other := filepath.Join(base, "src")
+	mustMkdir(t, filepath.Join(proj, ".git"))
+	cfg := "[core]\n\tworktree = " + other + "\n"
+	if err := os.WriteFile(filepath.Join(proj, ".git", "config"), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// .git がファイルで、ほかの場所を指していても同じ
+	wt := filepath.Join(base, "src", "wt")
+	mustMkdir(t, wt)
+	if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: "+filepath.Join(proj, ".git")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{proj, wt} {
+		p, err := Resolve(dir, "/nonexistent-home", nil)
+		if err != nil {
+			t.Fatalf("%s: %v", dir, err)
+		}
+		if p.Root != dir {
+			t.Errorf("Root = %q, want %q", p.Root, dir)
+		}
 	}
 }
 
 func TestResolveRejectsHome(t *testing.T) {
 	home := realTemp(t)
-	noGit := func(string) (string, error) { return "", errors.New("no") }
-	if _, err := Resolve(home, home, nil, noGit); err == nil || !strings.Contains(err.Error(), "プロジェクトのフォルダで実行してください") {
+	if _, err := Resolve(home, home, nil); err == nil || !strings.Contains(err.Error(), "プロジェクトのフォルダで実行してください") {
 		t.Errorf("ホームそのもの → %v", err)
 	}
-	if _, err := Resolve(filepath.Dir(home), home, nil, noGit); err == nil {
+	if _, err := Resolve(filepath.Dir(home), home, nil); err == nil {
 		t.Error("ホームを含むフォルダが通ってしまう")
 	}
 }
 
-// 回帰テスト: git の出力の末尾の空白まで取り除くと、"foo " の中で実行したのに、隣の "foo" が
-// プロジェクトになる（sigil purge では "foo" のコンテナとボリュームを消してしまう）。
-// 取り除くのは git が付ける改行だけにする。
-func TestResolveKeepsTrailingSpaceInGitTop(t *testing.T) {
+// 回帰テスト: 以前は git の出力の末尾の空白まで取り除いていて、"foo " の中で実行したのに、隣の "foo" が
+// プロジェクトになった（sigil purge では "foo" のコンテナとボリュームを消してしまう）。
+func TestResolveKeepsTrailingSpaceInRepoTop(t *testing.T) {
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -278,8 +317,7 @@ func TestResolveKeepsTrailingSpaceInGitTop(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	git := func(string) (string, error) { return spaced + "\n", nil }
-	p, err := Resolve(spaced, "/nonexistent-home", nil, git)
+	p, err := Resolve(spaced, "/nonexistent-home", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

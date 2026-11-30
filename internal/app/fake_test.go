@@ -186,8 +186,7 @@ func newEnv(t *testing.T) *testEnv {
 		"XDG_CONFIG_HOME": filepath.Join(e.home, ".config"),
 		"XDG_STATE_HOME":  filepath.Join(e.home, ".local", "state"),
 	}
-	// 既定: git はプロジェクトの最上位を返し、コンテナはなく、イメージはある
-	e.runner.on("git -C", e.proj+"\n", nil)
+	// 既定: コンテナはなく、イメージはある
 	e.runner.on("docker ps -a --filter name=", "", nil)
 	e.runner.on("docker image inspect", "", nil)
 	// 既定: プロジェクトごとのボリュームはまだなく、作るとこのプロジェクトのラベルが付く

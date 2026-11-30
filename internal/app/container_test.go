@@ -149,7 +149,6 @@ func TestMissingImage(t *testing.T) {
 func TestNoGitWarnsAndContinues(t *testing.T) {
 	e := newEnv(t)
 	os.Remove(filepath.Join(e.proj, ".git"))
-	e.runner.on("git -C", "", errors.New("not a repo"))
 	if code := e.run(); code != 0 {
 		t.Fatal(e.stderr.String())
 	}
@@ -258,7 +257,6 @@ func newEnvSharing(t *testing.T, prev *testEnv) *testEnv {
 	e := newEnv(t)
 	e.home, e.proj, e.cwd = prev.home, prev.proj, prev.cwd
 	e.vars = prev.vars
-	e.runner.on("git -C", e.proj+"\n", nil)
 	// newEnv が登録したラベルは、差し替える前のプロジェクトのもの
 	e.runner.on("docker volume inspect", labelsJSON(e.proj), nil)
 	return e

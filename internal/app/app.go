@@ -129,12 +129,9 @@ func run(args []string, d Deps) error {
 		return err
 	}
 	dirs := newDirs(d, home)
-	// sigil の設定と承認記録もマウントさせない（コンテナから書き換えられると、承認を偽造できる）
-	p, err := project.Resolve(cwd, home, []string{dirs.config, dirs.state}, func(dir string) (string, error) {
-		var out bytes.Buffer
-		err := d.Runner.Run("git", []string{"-C", dir, "rev-parse", "--show-toplevel"}, runner.Opts{Stdout: &out})
-		return out.String(), err
-	})
+	// sigil の設定と承認記録もマウントさせない（コンテナから書き換えられると、承認を偽造できる）。
+	// プロジェクトは .git の場所で決め、git は呼ばない（設計書 24 章）
+	p, err := project.Resolve(cwd, home, []string{dirs.config, dirs.state})
 	if err != nil {
 		return lore("ここに結界は張れません", err)
 	}

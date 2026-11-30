@@ -289,10 +289,17 @@ func checkNoNestedRepos(root string) error {
 	return nil
 }
 
-// Resolve は cwd からプロジェクトを特定する。
-// gitTop は dir を含む git リポジトリの最上位を返す。失敗したら cwd をプロジェクトにする。
+// Resolve は cwd からプロジェクトを特定する。cwd から上へ .git を探し、最初に見つかった場所を
+// プロジェクトにする。見つからなければ cwd をプロジェクトにする。
 // extra は CheckSafe に渡す、ほかに守る場所。
-func Resolve(cwd, home string, extra []string, gitTop func(dir string) (string, error)) (Project, error) {
+//
+// git rev-parse --show-toplevel は使わない（issue #24 の設計段階のセキュリティレビュー）。
+// git の答えは .git/config の core.worktree や、.git ファイルの gitdir: で変えられ、
+// どちらもコンテナのコードが書ける。以前はその答えをそのままプロジェクトにしていたので、
+// core.worktree にほかのプロジェクトを含むフォルダを書くと、次の sigil でそこを書き込み可能で
+// マウントさせられた。.git の場所だけで決めれば、プロジェクトは必ず cwd かその上になり、
+// 信頼できないリポジトリの中で外部コマンドを動かすこともない。
+func Resolve(cwd, home string, extra []string) (Project, error) {
 	cwd, err := filepath.EvalSymlinks(cwd)
 	if err != nil {
 		return Project{}, err
@@ -302,15 +309,7 @@ func Resolve(cwd, home string, extra []string, gitTop func(dir string) (string, 
 		home = h
 	}
 
-	root := cwd
-	isRepo := false
-	if top, err := gitTop(cwd); err == nil {
-		// 取り除くのは git が付ける末尾の改行 1 つだけ。TrimSpace だと "foo " の中で実行したのに
-		// 隣の "foo" がプロジェクトになり、sigil purge でそのコンテナとボリュームを消してしまう
-		if top = strings.TrimSuffix(top, "\n"); top != "" {
-			root, isRepo = top, true
-		}
-	}
+	root, isRepo := findRepoTop(cwd)
 	root, err = filepath.EvalSymlinks(root)
 	if err != nil {
 		return Project{}, err
@@ -332,6 +331,31 @@ func Resolve(cwd, home string, extra []string, gitTop func(dir string) (string, 
 		}
 	}
 	return New(root), nil
+}
+
+// findRepoTop は、dir から上へ .git（フォルダでもファイルでもよい）を探し、それがある場所を返す。
+// 見つからなければ dir と false を返す。.git の中で実行したとき（dir が .git の中）は、
+// その .git を持つリポジトリの最上位を返す。
+//
+// .git の中身（config、gitdir:）は読まない。返す場所は必ず dir かその上なので、
+// コンテナのコードが .git を書き換えても、cwd と関係のない場所をプロジェクトにはできない。
+// プロジェクトの最上位の .git は読み取り専用でマウントしている（8 章）ので、コンテナから消して
+// 上の階層をプロジェクトにすることもできない。
+func findRepoTop(dir string) (string, bool) {
+	for p := dir; ; {
+		if filepath.Base(p) == ".git" {
+			// .git の中では、その親がリポジトリの最上位
+			return filepath.Dir(p), true
+		}
+		if _, err := os.Lstat(filepath.Join(p, ".git")); err == nil {
+			return p, true
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return dir, false
+		}
+		p = parent
+	}
 }
 
 // Workdir は、ホストの cwd に対応するコンテナ内の作業フォルダを返す。

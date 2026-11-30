@@ -81,8 +81,9 @@ func TestBuildPassesStdin(t *testing.T) {
 	}
 }
 
-// docker build 以外の呼び出し（git rev-parse、docker ps / run / volume など、sigil ls）には、
-// sigil の標準入力を渡さない。信頼できないリポジトリの中で動く git に、端末の入力が渡っていた（issue #24）。
+// docker build 以外の呼び出し（docker ps / run / volume など、sigil ls）には、sigil の標準入力を渡さない。
+// 以前は、信頼できないリポジトリの中で動く git にも端末の入力が渡っていた（issue #24）。
+// プロジェクトの特定に git は使わない（.git の場所で決める）。
 func TestNoStdinExceptBuild(t *testing.T) {
 	e := newEnv(t)
 	e.write(".sigil", "env WAKATIME_API_KEY\n")
@@ -113,7 +114,10 @@ func TestNoStdinExceptBuild(t *testing.T) {
 			t.Errorf("標準入力を渡した: %s", c)
 		}
 	}
-	for _, want := range []string{"git -C", "docker ps", "docker run", "docker volume", "docker start", "docker rm"} {
+	if got := e.runner.find("git"); len(got) != 0 {
+		t.Errorf("git を呼んだ: %v", got)
+	}
+	for _, want := range []string{"docker ps", "docker run", "docker volume", "docker start", "docker rm"} {
 		if !seen[want] {
 			t.Errorf("%s が呼ばれていない（テストの前提が崩れた）: %v", want, e.runner.calls)
 		}
@@ -184,7 +188,6 @@ func TestDangerousPathNeverCallsDocker(t *testing.T) {
 	for _, args := range [][]string{{"stop"}, {}, {"check"}, {"nvim", "."}} {
 		e := newEnv(t)
 		e.cwd = e.home
-		e.runner.on("git -C", "", os.ErrNotExist)
 		if code := e.run(args...); code != 1 {
 			t.Errorf("%v: code = %d", args, code)
 		}

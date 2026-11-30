@@ -351,16 +351,22 @@ func Resolve(cwd, home string, extra []string) (Project, error) {
 //     フォルダに、ほかのユーザーが .git を置くと、その下で実行したときにフォルダ全体を書き込み可能で
 //     マウントさせられるため（/code-review の指摘）。リンク先だけを見ると、自分のリポジトリの .git への
 //     リンクを置かれたときに通ってしまう（自動のセキュリティレビューの指摘）。
+//   - .git を置いたフォルダ（最上位にする場所）も自分のものでなければならない（checkRepo）。macOS では
+//     ほかのユーザーのファイルにもハードリンクを作れるので、/Users/Shared/.git として自分のファイル
+//     （/private/tmp の一時ファイルなど）へのハードリンクを置かれると、.git の持ち主の確かめは通ってしまう
+//     （コミット後の独立したセキュリティレビューの指摘）。フォルダはハードリンクできず、ほかのユーザーが
+//     自分の持ち物のフォルダを作ることもできない。念のため、ハードリンクが複数あるファイルの .git も
+//     自分のものとみなさない（git が作る .git ファイルをハードリンクする正当な理由はない）。
 func findRepoTop(dir string) (string, bool) {
 	for p := dir; ; {
 		if filepath.Base(p) == ".git" {
 			// .git の中では、その親がリポジトリの最上位
-			if checkGit(p) != gitMine {
+			if checkRepo(filepath.Dir(p), p) != gitMine {
 				return dir, false
 			}
 			return filepath.Dir(p), true
 		}
-		switch checkGit(filepath.Join(p, ".git")) {
+		switch checkRepo(p, filepath.Join(p, ".git")) {
 		case gitMine:
 			return p, true
 		case gitForeign:
@@ -382,6 +388,20 @@ const (
 	gitForeign                 // どちらかが自分のものでない、または確かめられない
 )
 
+// checkRepo は、root をリポジトリの最上位にしてよいかを、root 自身と git（root の .git）の持ち主で判定する。
+// .git がなければ gitNone（root の持ち主は問わず、上の階層を探し続ける）。
+func checkRepo(root, git string) gitState {
+	st := checkGit(git)
+	if st != gitMine {
+		return st
+	}
+	fi, err := os.Lstat(root)
+	if err != nil || !ownedByMe(fi) {
+		return gitForeign
+	}
+	return gitMine
+}
+
 // checkGit は path（.git）を、リンクそのものとリンク先の両方の持ち主で判定する。
 func checkGit(path string) gitState {
 	li, err := os.Lstat(path)
@@ -402,10 +422,16 @@ func checkGit(path string) gitState {
 		}
 		return gitForeign
 	}
-	if !ownedByMe(fi) {
+	if !ownedByMe(fi) || (!fi.IsDir() && hardLinked(fi)) {
 		return gitForeign
 	}
 	return gitMine
+}
+
+// hardLinked は、fi にハードリンクが複数あるかを返す。分からなければ true（安全側）。
+func hardLinked(fi fs.FileInfo) bool {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return !ok || st.Nlink > 1
 }
 
 // getuid は os.Getuid。テストで、ほかのユーザーのものとみなさせるために差し替える。

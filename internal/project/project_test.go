@@ -369,6 +369,58 @@ func TestResolveSkipsDanglingGitLink(t *testing.T) {
 	}
 }
 
+// .git を置いたフォルダがほかのユーザーのものなら、.git が自分のものでも使わない（独立したセキュリティレビューの指摘）。
+// macOS ではほかのユーザーのファイルにもハードリンクを作れるので、/Users/Shared/.git として自分のファイルへの
+// ハードリンクを置かれると、.git の持ち主の確かめだけでは通ってしまうため。
+func TestResolveIgnoresGitInForeignFolder(t *testing.T) {
+	base := realTemp(t)
+	shared := filepath.Join(base, "shared")
+	mine := filepath.Join(shared, "myproj")
+	mustMkdir(t, filepath.Join(shared, ".git"))
+	mustMkdir(t, mine)
+	// フォルダ shared だけを、ほかのユーザーのものとみなす（テストでは chown できないため）
+	old := ownedByMe
+	ownedByMe = func(fi os.FileInfo) bool { return !(fi.IsDir() && fi.Name() == "shared") && old(fi) }
+	defer func() { ownedByMe = old }()
+	p, err := Resolve(mine, "/nonexistent-home", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Root != mine {
+		t.Errorf("Root = %q, want %q", p.Root, mine)
+	}
+	// .git の中で実行したときも同じ
+	in := filepath.Join(shared, ".git")
+	if top, ok := findRepoTop(in); ok || top != in {
+		t.Errorf("findRepoTop(.git の中) = (%q, %v)", top, ok)
+	}
+}
+
+// ハードリンクが複数ある .git ファイルは使わない。ほかのユーザーが、自分のファイルへのハードリンクを
+// .git として置いた場合に当たる（git が作る .git ファイルをハードリンクする正当な理由はない）。
+func TestResolveIgnoresHardLinkedGitFile(t *testing.T) {
+	base := realTemp(t)
+	proj := filepath.Join(base, "proj")
+	sub := filepath.Join(proj, "sub")
+	mustMkdir(t, filepath.Join(proj, ".git"))
+	mustMkdir(t, sub)
+	victim := filepath.Join(base, "victim")
+	if err := os.WriteFile(victim, []byte("gitdir: x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(victim, filepath.Join(sub, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	p, err := Resolve(sub, "/nonexistent-home", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 上の proj まで広がらず、cwd にとどまる
+	if p.Root != sub {
+		t.Errorf("Root = %q, want %q", p.Root, sub)
+	}
+}
+
 func TestResolveRejectsHome(t *testing.T) {
 	home := realTemp(t)
 	if _, err := Resolve(home, home, nil); err == nil || !strings.Contains(err.Error(), "プロジェクトのフォルダで実行してください") {

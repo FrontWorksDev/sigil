@@ -15,6 +15,7 @@ import (
 
 	"github.com/FrontWorksDev/sigil/internal/gitcommit"
 	"github.com/FrontWorksDev/sigil/internal/project"
+	"github.com/FrontWorksDev/sigil/internal/runner"
 	"github.com/FrontWorksDev/sigil/internal/ui"
 )
 
@@ -76,7 +77,7 @@ func commitCmd(d Deps, u *ui.UI, p project.Project, cwd string, args []string) e
 	if !d.IsTerminal() {
 		return loref("刻印できません", "端末から実行してください（確認の画面を出して、答えを聞くため）")
 	}
-	g := gitcommit.Git{R: d.Cmd, Root: p.Root}
+	g := gitcommit.Git{R: d.Runner, Root: p.Root}
 	// 2. 拒否する条件（作業ツリーの中から読まれる設定、.git の形、進行中の操作、LFS、フックの場所）
 	r, err := gitcommit.Inspect(g)
 	if err != nil {
@@ -211,7 +212,7 @@ func diffContent(d Deps, u *ui.UI, diff string) string {
 		return u.DiffPage(diff)
 	}
 	var out, errOut bytes.Buffer
-	err = d.Cmd.Run(deltaPath, []string{"--no-gitconfig", "--paging=never", "--line-numbers"}, gitcommit.RunOpts{
+	err = d.Runner.Run(deltaPath, []string{"--no-gitconfig", "--paging=never", "--line-numbers"}, runner.Opts{
 		Env:    []string{"DELTA_FEATURES="},
 		Stdin:  strings.NewReader(ui.Escape(diff)),
 		Stdout: &out,

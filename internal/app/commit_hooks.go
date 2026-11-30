@@ -89,7 +89,7 @@ func (h hookRunner) run(w io.Writer, name string, extra []string, stdin, after s
 		// 標準出力も、ためておく出力の一部（銘ではない）
 		stdout = log
 	}
-	if err := gitcommit.RunHook(h.d.Cmd, args, in, stdout, log); err != nil {
+	if err := gitcommit.RunHook(h.d.Runner, args, in, stdout, log); err != nil {
 		text := ui.Escape(log.buf.String())
 		if text != "" && !strings.HasSuffix(text, "\n") {
 			text += "\n"

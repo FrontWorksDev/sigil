@@ -18,6 +18,7 @@ import (
 	"github.com/FrontWorksDev/sigil/internal/config"
 	"github.com/FrontWorksDev/sigil/internal/docker"
 	"github.com/FrontWorksDev/sigil/internal/project"
+	"github.com/FrontWorksDev/sigil/internal/runner"
 	"github.com/FrontWorksDev/sigil/internal/secret"
 	"github.com/FrontWorksDev/sigil/internal/ui"
 )
@@ -128,12 +129,9 @@ func run(args []string, d Deps) error {
 		return err
 	}
 	dirs := newDirs(d, home)
-	// sigil の設定と承認記録もマウントさせない（コンテナから書き換えられると、承認を偽造できる）
-	p, err := project.Resolve(cwd, home, []string{dirs.config, dirs.state}, func(dir string) (string, error) {
-		var out bytes.Buffer
-		err := d.Runner.Run("git", []string{"-C", dir, "rev-parse", "--show-toplevel"}, &out, nil)
-		return out.String(), err
-	})
+	// sigil の設定と承認記録もマウントさせない（コンテナから書き換えられると、承認を偽造できる）。
+	// プロジェクトは .git の場所で決め、git は呼ばない（設計書 24 章）
+	p, err := project.Resolve(cwd, home, []string{dirs.config, dirs.state})
 	if err != nil {
 		return lore("ここに結界は張れません", err)
 	}
@@ -731,10 +729,10 @@ func newStdoutUI(d Deps) *ui.UI {
 func ls(d Deps) error {
 	out := newStdoutUI(d)
 	if !out.Fancy() {
-		return d.Runner.Run("docker", docker.LsArgs(), d.Stdout, d.Stderr)
+		return d.Runner.Run("docker", docker.LsArgs(), runner.Opts{Stdout: d.Stdout, Stderr: d.Stderr})
 	}
 	var buf bytes.Buffer
-	if err := d.Runner.Run("docker", docker.LsRowsArgs(), &buf, d.Stderr); err != nil {
+	if err := d.Runner.Run("docker", docker.LsRowsArgs(), runner.Opts{Stdout: &buf, Stderr: d.Stderr}); err != nil {
 		return err
 	}
 	var realms []ui.Realm
@@ -879,7 +877,7 @@ func build(d Deps, u *ui.UI, extra []string) error {
 	// 指定したとき、BuildKit を使わないとき（--progress がない）は、今までどおりそのまま流す。
 	if !u.Fancy() || docker.HasProgressFlag(extra) || buildkitDisabled(d) {
 		args := docker.BuildArgs(image, d.Getuid(), d.Getgid(), refresh, extra, ctxDir)
-		if err := d.Runner.Run("docker", args, d.Stdout, d.Stderr); err != nil {
+		if err := d.Runner.Run("docker", args, buildOpts(d, d.Stdout, d.Stderr)); err != nil {
 			return loref("紋章の鋳造に失敗しました", "docker build に失敗しました: %w", err)
 		}
 		return nil
@@ -897,7 +895,7 @@ func build(d Deps, u *ui.UI, extra []string) error {
 	u.Banner()
 	start := time.Now()
 	err := u.RitualWithProgress("紋章の鋳造", image, stages, p, func(stderr io.Writer) error {
-		if err := d.Runner.Run("docker", args, d.Stdout, w); err != nil {
+		if err := d.Runner.Run("docker", args, buildOpts(d, d.Stdout, w)); err != nil {
 			// 失敗したときは、docker のログをそのまま見せる（成功したときは捨てる。長いので）
 			stderr.Write(w.Log.Bytes())
 			return err
@@ -909,6 +907,13 @@ func build(d Deps, u *ui.UI, extra []string) error {
 	}
 	u.Success("紋章 " + u.Bold(image) + " の鋳造が完了しました " + u.Dim(fmt.Sprintf("(%.1fs)", time.Since(start).Seconds())))
 	return nil
+}
+
+// buildOpts は docker build に渡す入出力。sigil の呼び出しのうち、端末の入力を渡すのはここだけ。
+// 利用者が付けた引数で、Dockerfile を標準入力から読むことがある（sigil build -f - ...）ため。
+// 利用者が自分で打つコマンドで、ビルドコンテキストはホストのもの（設計書 24 章）。
+func buildOpts(d Deps, stdout, stderr io.Writer) runner.Opts {
+	return runner.Opts{Stdin: d.Stdin, Stdout: stdout, Stderr: stderr}
 }
 
 func stop(d Deps, client docker.Client, p project.Project) error {

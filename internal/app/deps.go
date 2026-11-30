@@ -11,23 +11,22 @@ import (
 	"unsafe"
 
 	sigilimage "github.com/FrontWorksDev/sigil/image"
-	"github.com/FrontWorksDev/sigil/internal/docker"
-	"github.com/FrontWorksDev/sigil/internal/gitcommit"
+	"github.com/FrontWorksDev/sigil/internal/runner"
 	"github.com/FrontWorksDev/sigil/internal/secret"
 )
 
 // Deps は、外部とのやりとりをまとめたもの。
 // テストではすべて偽物に差し替え、docker・git・op・端末がなくても動くようにする。
 type Deps struct {
-	Runner docker.Runner
+	// Runner は docker・git・delta を実行する。標準入力と追加の環境変数は、呼ぶ側が明示したときだけ渡す
+	// （issue #24。端末の入力が要るのは docker build だけ）。sigil commit では、一時の index を指す
+	// GIT_INDEX_FILE や、標準入力で渡す銘にも使う。
+	Runner runner.Runner
 
 	// Security は、キーチェーンを読む /usr/bin/security を args で実行する。
 	// テストでは偽物に差し替え、本物のキーチェーンに触れないようにする。
 	Security func(args []string) (stdout, stderr []byte, err error)
 
-	// Cmd は sigil commit が使う git と docker の実行。環境変数と標準入力を渡せる
-	// （一時の index を指す GIT_INDEX_FILE と、銘を標準入力で渡すため）。
-	Cmd gitcommit.Runner
 	// Pager は、sigil commit の全差分を見せる。content は sigil が Escape して色を付けたもの。
 	// Escape 済みの入力から作った delta の出力のこともあり、その場合は SGR と `ESC[K` だけを含む。
 	Pager func(content string) error
@@ -66,17 +65,18 @@ type Deps struct {
 	// WriteBuildContext は dir にイメージのビルドコンテキストを書き出す。
 	WriteBuildContext func(dir string) error
 
+	// Stdin は sigil の標準入力。docker build にだけ渡す（Dockerfile を標準入力から読む -f - のため）。
+	Stdin          io.Reader
 	Stdout, Stderr io.Writer
 }
 
 // DefaultDeps は本物の Deps を返す。
 func DefaultDeps() Deps {
 	return Deps{
-		Runner: docker.ExecRunner{},
+		Runner: runner.Exec{},
 		Security: func(args []string) ([]byte, []byte, error) {
 			return runSecurity(secret.SecurityPath, args, secret.SecurityTimeout)
 		},
-		Cmd:         gitcommit.ExecRunner{},
 		Pager:       pager,
 		Exec:        syscall.Exec,
 		LookPath:    exec.LookPath,
@@ -106,6 +106,7 @@ func DefaultDeps() Deps {
 		Getuid:            os.Getuid,
 		Getgid:            os.Getgid,
 		WriteBuildContext: sigilimage.WriteContext,
+		Stdin:             os.Stdin,
 		Stdout:            os.Stdout,
 		Stderr:            os.Stderr,
 	}

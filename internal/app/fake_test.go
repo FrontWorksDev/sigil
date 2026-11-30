@@ -12,25 +12,19 @@ import (
 	"time"
 
 	"github.com/FrontWorksDev/sigil/internal/docker"
-	"github.com/FrontWorksDev/sigil/internal/gitcommit"
 	"github.com/FrontWorksDev/sigil/internal/project"
+	"github.com/FrontWorksDev/sigil/internal/runner"
 )
 
 // curLayout は、今の sigil が作るコンテナの layout。古い layout を試すテスト以外はこれを使う
 // （layout を上げるたびに、テストの文字列を書き換えずに済むように）。
 const curLayout = docker.LayoutVersion
 
-// noCmd は、sigil commit 以外のテストの Deps.Cmd。呼ばれたら失敗させ、git や docker を本当に動かさない。
-type noCmd struct{}
-
-func (noCmd) Run(name string, args []string, _ gitcommit.RunOpts) error {
-	return errors.New("Deps.Cmd は使わないはず: " + name + " " + strings.Join(args, " "))
-}
-
 type call struct {
-	name string
-	args []string
-	env  []string // RunEnv で渡された追加の環境（Run のときは nil）
+	name  string
+	args  []string
+	env   []string  // Opts.Env（追加の環境）
+	stdin io.Reader // Opts.Stdin（渡さなければ nil）
 }
 
 func (c call) String() string { return c.name + " " + strings.Join(c.args, " ") }
@@ -62,13 +56,10 @@ func (f *fakeRunner) onFunc(prefix string, fn func() (string, error)) {
 	f.handlers = append(f.handlers, handler{prefix: prefix, fn: fn})
 }
 
-func (f *fakeRunner) Run(name string, args []string, stdout, stderr io.Writer) error {
-	return f.RunEnv(name, args, nil, stdout, stderr)
-}
-
-// RunEnv は Run と同じ応答を返し、追加の環境も記録する（docker.EnvRunner）。
-func (f *fakeRunner) RunEnv(name string, args, extraEnv []string, stdout, stderr io.Writer) error {
-	c := call{name: name, args: append([]string(nil), args...), env: append([]string(nil), extraEnv...)}
+// Run は呼び出しを記録し、登録した応答を返す。どれにも当たらなければ成功したことにする。
+// 本物のコマンドは決して動かさない。
+func (f *fakeRunner) Run(name string, args []string, o runner.Opts) error {
+	c := call{name: name, args: append([]string(nil), args...), env: append([]string(nil), o.Env...), stdin: o.Stdin}
 	f.calls = append(f.calls, c)
 	s := c.String()
 	for i := len(f.handlers) - 1; i >= 0; i-- {
@@ -78,11 +69,11 @@ func (f *fakeRunner) RunEnv(name string, args, extraEnv []string, stdout, stderr
 			if h.fn != nil {
 				out, err = h.fn()
 			}
-			if stdout != nil {
-				io.WriteString(stdout, out)
+			if o.Stdout != nil {
+				io.WriteString(o.Stdout, out)
 			}
-			if stderr != nil && h.stderr != "" {
-				io.WriteString(stderr, h.stderr)
+			if o.Stderr != nil && h.stderr != "" {
+				io.WriteString(o.Stderr, h.stderr)
 			}
 			return err
 		}
@@ -131,6 +122,9 @@ func (f *fakeSecurityCmd) run(args []string) ([]byte, []byte, error) {
 	return []byte(r.stdout), []byte(r.stderr), r.err
 }
 
+// testStdin は Deps.Stdin。docker build にだけ、これがそのまま渡ることを確かめるための目印。
+var testStdin io.Reader = strings.NewReader("")
+
 type execCall struct {
 	argv0 string
 	argv  []string
@@ -172,6 +166,16 @@ func realTemp(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// project.Resolve は上の階層の .git も見るので、一時フォルダの上に .git があると前提が崩れる
+	// （TMPDIR をリポジトリの中にした環境など）。分かりにくい失敗にせず、理由を出して飛ばす
+	for p := d; ; p = filepath.Dir(p) {
+		if _, err := os.Stat(filepath.Join(p, ".git")); err == nil {
+			t.Skipf("一時フォルダ %s の上に .git（%s）があるので、このテストは実行できません", d, p)
+		}
+		if filepath.Dir(p) == p {
+			break
+		}
+	}
 	return d
 }
 
@@ -192,8 +196,7 @@ func newEnv(t *testing.T) *testEnv {
 		"XDG_CONFIG_HOME": filepath.Join(e.home, ".config"),
 		"XDG_STATE_HOME":  filepath.Join(e.home, ".local", "state"),
 	}
-	// 既定: git はプロジェクトの最上位を返し、コンテナはなく、イメージはある
-	e.runner.on("git -C", e.proj+"\n", nil)
+	// 既定: コンテナはなく、イメージはある
 	e.runner.on("docker ps -a --filter name=", "", nil)
 	e.runner.on("docker image inspect", "", nil)
 	// 既定: プロジェクトごとのボリュームはまだなく、作るとこのプロジェクトのラベルが付く
@@ -203,7 +206,6 @@ func newEnv(t *testing.T) *testEnv {
 	e.d = Deps{
 		Runner:   e.runner,
 		Security: e.sec.run,
-		Cmd:      noCmd{},
 		Pager:    func(string) error { return errors.New("Deps.Pager は使わないはず") },
 		Exec: func(argv0 string, argv, env []string) error {
 			e.order = append(e.order, "exec")
@@ -260,6 +262,7 @@ func newEnv(t *testing.T) *testEnv {
 		Getuid:            func() int { return 501 },
 		Getgid:            func() int { return 20 },
 		WriteBuildContext: func(dir string) error { return os.WriteFile(filepath.Join(dir, "Dockerfile"), nil, 0o644) },
+		Stdin:             testStdin,
 		Stdout:            &e.stdout,
 		Stderr:            &e.stderr,
 	}

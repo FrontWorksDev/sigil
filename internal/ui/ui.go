@@ -281,11 +281,12 @@ func itoa(n int) string {
 
 // ---- 文字列の幅 ----
 
-// Sanitize は、制御文字（C0、DEL、C1）を取り除く。
-// フォルダ名などに埋め込まれたエスケープで、端末を操作されないようにするため。
+// Sanitize は、Escape が見える形に直す文字（制御文字、改行・タブ、向きや幅ゼロの書式文字など）を取り除く。
+// フォルダ名などに埋め込まれたエスケープで端末を操作されたり、U+202E などで見た目を偽られたりしないようにするため。
+// 1 行の見出しや表に使うので、改行とタブも取り除く。
 func Sanitize(s string) string {
 	return strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) {
+		if unsafeRune(r) {
 			return -1
 		}
 		return r

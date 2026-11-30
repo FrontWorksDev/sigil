@@ -53,7 +53,9 @@ func Inspect(g Git) (Repo, error) {
 	if err != nil {
 		return r, err
 	}
-	// 取り除くのは git が付ける改行だけ（project.Resolve と同じ読み方。末尾が空白のフォルダを丸めない）
+	// 取り除くのは git が付ける改行だけ（末尾が空白のフォルダを丸めない）。
+	// project.Resolve は .git の場所で Root を決める（git を呼ばない）ので、core.worktree などで
+	// git の答えがずれていれば、ここで止まる
 	if resolve(strings.TrimSuffix(top, "\n")) != resolve(root) {
 		return r, fmt.Errorf("プロジェクトのフォルダ（%s）が git の最上位ではありません", ui.EscapeLine(root))
 	}

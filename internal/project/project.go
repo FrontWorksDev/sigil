@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 // Project は 1 つのプロジェクトと、それに対応するコンテナの情報。
@@ -289,10 +290,17 @@ func checkNoNestedRepos(root string) error {
 	return nil
 }
 
-// Resolve は cwd からプロジェクトを特定する。
-// gitTop は dir を含む git リポジトリの最上位を返す。失敗したら cwd をプロジェクトにする。
+// Resolve は cwd からプロジェクトを特定する。cwd から上へ .git を探し、最初に見つかった場所を
+// プロジェクトにする。見つからなければ cwd をプロジェクトにする。
 // extra は CheckSafe に渡す、ほかに守る場所。
-func Resolve(cwd, home string, extra []string, gitTop func(dir string) (string, error)) (Project, error) {
+//
+// git rev-parse --show-toplevel は使わない（issue #24 の設計段階のセキュリティレビュー）。
+// git の答えは .git/config の core.worktree や、.git ファイルの gitdir: で変えられ、
+// どちらもコンテナのコードが書ける。以前はその答えをそのままプロジェクトにしていたので、
+// core.worktree にほかのプロジェクトを含むフォルダを書くと、次の sigil でそこを書き込み可能で
+// マウントさせられた。.git の場所だけで決めれば、プロジェクトは必ず cwd かその上になり、
+// 信頼できないリポジトリの中で外部コマンドを動かすこともない。
+func Resolve(cwd, home string, extra []string) (Project, error) {
 	cwd, err := filepath.EvalSymlinks(cwd)
 	if err != nil {
 		return Project{}, err
@@ -302,15 +310,7 @@ func Resolve(cwd, home string, extra []string, gitTop func(dir string) (string, 
 		home = h
 	}
 
-	root := cwd
-	isRepo := false
-	if top, err := gitTop(cwd); err == nil {
-		// 取り除くのは git が付ける末尾の改行 1 つだけ。TrimSpace だと "foo " の中で実行したのに
-		// 隣の "foo" がプロジェクトになり、sigil purge でそのコンテナとボリュームを消してしまう
-		if top = strings.TrimSuffix(top, "\n"); top != "" {
-			root, isRepo = top, true
-		}
-	}
+	root, isRepo := findRepoTop(cwd)
 	root, err = filepath.EvalSymlinks(root)
 	if err != nil {
 		return Project{}, err
@@ -332,6 +332,116 @@ func Resolve(cwd, home string, extra []string, gitTop func(dir string) (string, 
 		}
 	}
 	return New(root), nil
+}
+
+// findRepoTop は、dir から上へ .git（フォルダでもファイルでもよい）を探し、それがある場所を返す。
+// 見つからなければ dir と false を返す。.git の中で実行したとき（dir が .git の中）は、
+// その .git を持つリポジトリの最上位を返す。
+//
+// .git の中身（config、gitdir:）は読まない。返す場所は必ず dir かその上なので、
+// コンテナのコードが .git を書き換えても、cwd と関係のない場所をプロジェクトにはできない。
+// プロジェクトの最上位の .git は読み取り専用でマウントしている（8 章）ので、コンテナから消して
+// 上の階層をプロジェクトにすることもできない。
+//
+// .git は、リンクそのもの（os.Lstat）とリンク先（os.Stat）の両方を確かめる（checkGit）。
+//   - 先のないリンクは .git と数えない。読み取り専用マウントを付けるかの判定（app の HasGit、os.Stat）と
+//     そろえ、マウントされない .git でプロジェクトを決めないため。
+//   - 最初に見つけた .git が、リンクそのものかリンク先のどちらかでも自分のものでなければ、それより上は見ずに
+//     dir を返す（git の safe.directory と同じ考え）。/Users/Shared や /private/tmp のような誰でも書ける
+//     フォルダに、ほかのユーザーが .git を置くと、その下で実行したときにフォルダ全体を書き込み可能で
+//     マウントさせられるため（/code-review の指摘）。リンク先だけを見ると、自分のリポジトリの .git への
+//     リンクを置かれたときに通ってしまう（自動のセキュリティレビューの指摘）。
+//   - .git を置いたフォルダ（最上位にする場所）も自分のものでなければならない（checkRepo）。macOS では
+//     ほかのユーザーのファイルにもハードリンクを作れるので、/Users/Shared/.git として自分のファイル
+//     （/private/tmp の一時ファイルなど）へのハードリンクを置かれると、.git の持ち主の確かめは通ってしまう
+//     （コミット後の独立したセキュリティレビューの指摘）。フォルダはハードリンクできず、ほかのユーザーが
+//     自分の持ち物のフォルダを作ることもできない。念のため、ハードリンクが複数あるファイルの .git も
+//     自分のものとみなさない（git が作る .git ファイルをハードリンクする正当な理由はない）。
+func findRepoTop(dir string) (string, bool) {
+	for p := dir; ; {
+		if filepath.Base(p) == ".git" {
+			// .git の中では、その親がリポジトリの最上位
+			if checkRepo(filepath.Dir(p), p) != gitMine {
+				return dir, false
+			}
+			return filepath.Dir(p), true
+		}
+		switch checkRepo(p, filepath.Join(p, ".git")) {
+		case gitMine:
+			return p, true
+		case gitForeign:
+			return dir, false
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return dir, false
+		}
+		p = parent
+	}
+}
+
+type gitState int
+
+const (
+	gitNone    gitState = iota // ない、または先のないリンク（上の階層を探し続ける）
+	gitMine                    // リンクそのものもリンク先も自分のもの
+	gitForeign                 // どちらかが自分のものでない、または確かめられない
+)
+
+// checkRepo は、root をリポジトリの最上位にしてよいかを、root 自身と git（root の .git）の持ち主で判定する。
+// .git がなければ gitNone（root の持ち主は問わず、上の階層を探し続ける）。
+func checkRepo(root, git string) gitState {
+	st := checkGit(git)
+	if st != gitMine {
+		return st
+	}
+	fi, err := os.Lstat(root)
+	if err != nil || !ownedByMe(fi) {
+		return gitForeign
+	}
+	return gitMine
+}
+
+// checkGit は path（.git）を、リンクそのものとリンク先の両方の持ち主で判定する。
+func checkGit(path string) gitState {
+	li, err := os.Lstat(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return gitNone
+		}
+		return gitForeign
+	}
+	if !ownedByMe(li) {
+		return gitForeign
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			// 自分の、先のないリンク。マウントされないので .git と数えない
+			return gitNone
+		}
+		return gitForeign
+	}
+	if !ownedByMe(fi) || (!fi.IsDir() && hardLinked(fi)) {
+		return gitForeign
+	}
+	return gitMine
+}
+
+// hardLinked は、fi にハードリンクが複数あるかを返す。分からなければ true（安全側）。
+func hardLinked(fi fs.FileInfo) bool {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return !ok || st.Nlink > 1
+}
+
+// getuid は os.Getuid。テストで、ほかのユーザーのものとみなさせるために差し替える。
+var getuid = os.Getuid
+
+// ownedByMe は、fi の持ち主が sigil を実行しているユーザーかを返す。分からなければ false（安全側）。
+// テストで、リンクだけをほかのユーザーのものとみなさせるために差し替えられるよう、変数にする。
+var ownedByMe = func(fi fs.FileInfo) bool {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && int(st.Uid) == getuid()
 }
 
 // Workdir は、ホストの cwd に対応するコンテナ内の作業フォルダを返す。

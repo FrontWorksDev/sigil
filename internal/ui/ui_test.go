@@ -246,6 +246,30 @@ func TestSanitizeAndFit(t *testing.T) {
 	if got := Sanitize("a\x1b]0;x\x07b\u009bc"); got != "a]0;xbc" {
 		t.Errorf("Sanitize = %q", got)
 	}
+	// Escape が見える形に直す文字は、Sanitize ではすべて取り除く（issue #24）。
+	// 見えない文字はソースに直接書かず、コードポイントで作る（issue #28）。
+	for _, r := range []rune{
+		0x202E, // 向きの上書き（RLO）
+		0x200B, // 幅ゼロの空白
+		0x2066, // 向きの分離（LRI）
+		0x2028, // 行の区切り
+		0x0085, // 次の行（NEL）
+		0xFEFF, // BOM / 幅ゼロのノーブレークスペース
+		'\n', '\t', '\r',
+	} {
+		if got := Sanitize("a" + string(r) + "b"); got != "ab" {
+			t.Errorf("Sanitize(U+%04X) = %q, want \"ab\"", r, got)
+		}
+		if Escape(string(r)) == string(r) && r != '\n' && r != '\t' {
+			t.Errorf("U+%04X は Escape でも直されるはず（基準がずれている）", r)
+		}
+	}
+	// 印字できる空白と、普通の文字は残す（Escape と同じ）
+	for _, s := range []string{"日本語 proj", "a" + string(rune(0x3000)) + "b", "a" + string(rune(0x00A0)) + "b", "ᚠ⟡"} {
+		if got := Sanitize(s); got != s {
+			t.Errorf("Sanitize(%q) = %q, そのまま残るはず", s, got)
+		}
+	}
 	u, _ := newTest(Color, 80, 24)
 	if got := u.fit("領域を展開する", 7); got != "領域を…" || Width(got) > 7 {
 		t.Errorf("fit = %q", got)

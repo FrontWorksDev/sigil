@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/FrontWorksDev/sigil/internal/runner"
 )
 
 // Volume は、プロジェクトごとの名前付きボリュームと、コンテナ内のマウント先。
@@ -82,7 +84,7 @@ func (c Client) EnsureVolumes(container, projectRoot string) error {
 func (c Client) VolumeExists(name string) (bool, error) {
 	var out bytes.Buffer
 	args := []string{"volume", "ls", "--filter", "name=" + name, "--format", "{{.Name}}"}
-	if err := c.R.Run("docker", args, &out, nil); err != nil {
+	if err := c.R.Run("docker", args, runner.Opts{Stdout: &out}); err != nil {
 		return false, fmt.Errorf("docker に接続できません。Docker Desktop が起動しているか確認してください（%w）", err)
 	}
 	for _, line := range strings.Split(out.String(), "\n") {
@@ -102,7 +104,7 @@ func (c Client) VolumeExists(name string) (bool, error) {
 func (c Client) VolumeProject(name string) (value string, ok bool, err error) {
 	var out bytes.Buffer
 	args := []string{"volume", "inspect", "--format", "{{json .Labels}}", name}
-	if err := c.R.Run("docker", args, &out, nil); err != nil {
+	if err := c.R.Run("docker", args, runner.Opts{Stdout: &out}); err != nil {
 		return "", false, fmt.Errorf("ボリューム %s のラベルを読めません（%w）", name, err)
 	}
 	var labels map[string]string
@@ -144,7 +146,7 @@ func (c Client) ContainerProject(name string) (string, error) {
 func (c Client) containerLabels(name string) (map[string]string, error) {
 	var out bytes.Buffer
 	args := []string{"container", "inspect", "--format", "{{json .Config.Labels}}", name}
-	if err := c.R.Run("docker", args, &out, nil); err != nil {
+	if err := c.R.Run("docker", args, runner.Opts{Stdout: &out}); err != nil {
 		return nil, fmt.Errorf("%s のラベルを読めません（%w）", name, err)
 	}
 	var labels map[string]string

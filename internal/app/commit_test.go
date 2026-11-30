@@ -13,6 +13,7 @@ import (
 
 	"github.com/FrontWorksDev/sigil/internal/gitcommit"
 	"github.com/FrontWorksDev/sigil/internal/project"
+	"github.com/FrontWorksDev/sigil/internal/runner"
 )
 
 // ---- sigil commit（issue #13）----
@@ -31,21 +32,26 @@ func (c cmdCall) String() string { return c.name + " " + strings.Join(c.args, " 
 // hookFunc は、コンテナでのフックの実行の偽物。extra は位置引数のうちフックのパスより後ろ。
 type hookFunc func(stdin string, extra []string, stdout, stderr io.Writer) error
 
-// cmdFake は Deps.Cmd の偽物。git は本物を（全体設定から切り離して）実行し、
-// docker は記録して、フックの名前ごとに決めた応答を返す。
+// cmdFake は sigil commit のテストの Deps.Runner。git は本物を（全体設定から切り離して）実行し、
+// フックの docker exec と delta は記録して、決めた応答を返す。それ以外（docker ps など）は
+// newEnv の偽物（fakeRunner）に回す。
 type cmdFake struct {
 	calls                 []cmdCall
 	hooks                 map[string]hookFunc
 	deltaEnvEmptyFeatures bool                                       // delta の Env に DELTA_FEATURES=（空）があったか
 	delta                 func(stdin string, stdout io.Writer) error // delta の偽物（nil なら呼ばれたらエラー）
+	rest                  *fakeRunner                                // git・delta・フック以外の呼び出しの行き先
 }
 
-func (f *cmdFake) Run(name string, args []string, o gitcommit.RunOpts) error {
+func (f *cmdFake) Run(name string, args []string, o runner.Opts) error {
 	c := cmdCall{name: name, args: append([]string(nil), args...)}
 	if name == "git" {
 		f.calls = append(f.calls, c)
 		o.Env = append(append([]string(nil), gitIsolation...), o.Env...)
-		return gitcommit.ExecRunner{}.Run(name, args, o)
+		return runner.Exec{}.Run(name, args, o)
+	}
+	if name == "docker" && (len(args) < 11 || args[0] != "exec") {
+		return f.rest.Run(name, args, o)
 	}
 	if o.Stdin != nil {
 		b, _ := io.ReadAll(o.Stdin)
@@ -128,9 +134,9 @@ func newCommitEnvWith(t *testing.T, ignore bool) *commitEnv {
 	}
 	e := newEnv(t)
 	e.isTTY = true
-	c := &commitEnv{testEnv: e, cmd: &cmdFake{hooks: map[string]hookFunc{}}}
-	c.g = gitcommit.Git{R: gitcommit.ExecRunner{}, Root: e.proj, Env: gitIsolation}
-	e.d.Cmd = c.cmd
+	c := &commitEnv{testEnv: e, cmd: &cmdFake{hooks: map[string]hookFunc{}, rest: e.runner}}
+	c.g = gitcommit.Git{R: runner.Exec{}, Root: e.proj, Env: gitIsolation}
+	e.d.Runner = c.cmd
 	e.d.Pager = func(s string) error { c.pages = append(c.pages, s); return nil }
 	e.d.OpenTTY = func() (io.ReadCloser, error) {
 		e.ttyOpened++
@@ -448,7 +454,7 @@ func TestCommitDiffPlainModesSkipDelta(t *testing.T) {
 	for _, mode := range []string{"plain", "mono"} {
 		t.Run(mode, func(t *testing.T) {
 			c := newCommitEnv(t)
-			c.withDelta() // noCmd 相当: delta を呼んだら cmdFake.delta が nil でエラーになる
+			c.withDelta() // delta を呼んだら cmdFake.delta が nil でエラーになる
 			switch mode {
 			case "plain":
 				c.vars["SIGIL_PLAIN"] = "1"
@@ -590,7 +596,7 @@ func TestCommitRefusals(t *testing.T) {
 		"include.path": func(c *commitEnv) { c.git("config", "include.path", "../inc.cfg") },
 		"MERGE_HEAD":   func(c *commitEnv) { c.write(".git/MERGE_HEAD", c.head()+"\n") },
 		"gitlink": func(c *commitEnv) {
-			sub := gitcommit.Git{R: gitcommit.ExecRunner{}, Root: filepath.Join(c.proj, "sub"), Env: gitIsolation}
+			sub := gitcommit.Git{R: runner.Exec{}, Root: filepath.Join(c.proj, "sub"), Env: gitIsolation}
 			c.write("sub/x.txt", "x\n")
 			for _, a := range [][]string{{"init", "-q"}, {"add", "-A"},
 				{"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "x"}} {
@@ -629,7 +635,7 @@ func TestCommitRefusals(t *testing.T) {
 func (c *commitEnv) withUpstream() string {
 	c.t.Helper()
 	bare := filepath.Join(realTemp(c.t), "remote.git")
-	if _, err := (gitcommit.Git{R: gitcommit.ExecRunner{}, Root: c.proj, Env: gitIsolation}).Out(nil, "init", "-q", "--bare", bare); err != nil {
+	if _, err := (gitcommit.Git{R: runner.Exec{}, Root: c.proj, Env: gitIsolation}).Out(nil, "init", "-q", "--bare", bare); err != nil {
 		c.t.Fatal(err)
 	}
 	c.git("remote", "add", "origin", bare)
@@ -639,7 +645,7 @@ func (c *commitEnv) withUpstream() string {
 
 func bareHead(t *testing.T, bare string) string {
 	t.Helper()
-	g := gitcommit.Git{R: gitcommit.ExecRunner{}, Root: bare, Env: gitIsolation}
+	g := gitcommit.Git{R: runner.Exec{}, Root: bare, Env: gitIsolation}
 	out, err := g.Out(nil, "rev-parse", "refs/heads/main")
 	if err != nil {
 		t.Fatal(err)
@@ -937,7 +943,7 @@ func TestHookRunnerOutsideRootEscaped(t *testing.T) {
 // filter をホストで実行してしまう。tty を開く前に拒否し、filter は一度も動かない。
 func TestCommitRefusesExistingSubmodule(t *testing.T) {
 	c := newCommitEnv(t)
-	sub := gitcommit.Git{R: gitcommit.ExecRunner{}, Root: filepath.Join(c.proj, "sub"), Env: gitIsolation}
+	sub := gitcommit.Git{R: runner.Exec{}, Root: filepath.Join(c.proj, "sub"), Env: gitIsolation}
 	c.write("sub/f.txt", "s\n")
 	for _, a := range [][]string{{"init", "-q", "-b", "main"}, {"add", "-A"},
 		{"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "s"}} {

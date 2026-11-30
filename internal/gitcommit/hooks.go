@@ -7,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 
+	"github.com/FrontWorksDev/sigil/internal/runner"
 	"github.com/FrontWorksDev/sigil/internal/ui"
 )
 
@@ -124,6 +125,6 @@ func HookExecArgs(container, containerRoot, hostRoot, hooksDir, name string, ext
 }
 
 // RunHook は docker を実行する。
-func RunHook(r Runner, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	return r.Run("docker", args, RunOpts{Stdin: stdin, Stdout: stdout, Stderr: stderr})
+func RunHook(r runner.Runner, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	return r.Run("docker", args, runner.Opts{Stdin: stdin, Stdout: stdout, Stderr: stderr})
 }

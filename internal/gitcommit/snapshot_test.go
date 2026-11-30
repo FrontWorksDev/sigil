@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/FrontWorksDev/sigil/internal/runner"
 )
 
 func snap(t *testing.T, g Git, pathspec ...string) Snapshot {
@@ -213,7 +215,7 @@ func TestSnapshotRefusesGitlink(t *testing.T) {
 	commitAll(t, g, "c1")
 	sub := filepath.Join(root, "sub")
 	write(t, root, "sub/x.txt", "x")
-	sg := Git{R: ExecRunner{}, Root: sub, Env: g.Env}
+	sg := Git{R: runner.Exec{}, Root: sub, Env: g.Env}
 	for _, args := range [][]string{
 		{"init", "-q", "-b", "main"}, {"config", "user.name", "t"}, {"config", "user.email", "t@example.com"},
 		{"add", "-A"}, {"commit", "-q", "-m", "s"},

@@ -13,7 +13,7 @@ import (
 // モード（Plain / Mono でない）なら delta で整形し、なければ、delta が失敗したら、組み込みの
 // ui.DiffPage に戻す。
 //
-// 差分はコンテナが書いた内容（信頼できない）なので、次の 3 つで守る。
+// 差分はコンテナが書いた内容（信頼できない）なので、次の 4 つで守る。
 //  1. delta に渡す前に、行ごとに ui.Escape をかける。delta は生の制御文字を見ず、
 //     出力に残るエスケープは delta 自身の SGR と `ESC[K`（行末まで消去）だけになる（less -R に渡してよい）。
 //  2. --no-gitconfig で、利用者の git config の [delta] を読ませない。hyperlinks が有効だと、

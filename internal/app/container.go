@@ -77,8 +77,11 @@ func ensureContainer(d Deps, u *ui.UI, client docker.Client, p project.Project, 
 	if !client.ImageExists(image) {
 		return false, loref("紋章がありません", "イメージ %s がありません。先に sigil build を実行してください", image)
 	}
-	_, gitErr := os.Stat(filepath.Join(p.Root, ".git"))
-	if gitErr != nil {
+	// .git は、本物のフォルダかファイルのときだけ読み取り専用でマウントする。docker は -v のホスト側の
+	// シンボリックリンクをたどるので、リンクをマウントすると、リンク先（~/.ssh など）がコンテナから読める。
+	// リンクの .git は、プロジェクトの特定でも使わず、そのときに注意を出している（resolveWorkspace）
+	hasGit := project.PlainGit(p.Root)
+	if _, err := os.Lstat(filepath.Join(p.Root, ".git")); err != nil {
 		info(d, "注意: .git がありません。リポジトリはホスト側で git init / clone してください")
 	}
 	nvim, nvimErr := os.Stat(filepath.Join(home, ".config", "nvim"))
@@ -176,7 +179,7 @@ func ensureContainer(d Deps, u *ui.UI, client docker.Client, p project.Project, 
 		ContainerPath: p.ContainerPath,
 		Home:          home,
 		Image:         image,
-		HasGit:        gitErr == nil,
+		HasGit:        hasGit,
 		HasNvimConfig: nvimErr == nil && nvim.IsDir(),
 		Envs:          envs,
 		Ports:         cfg.Ports,

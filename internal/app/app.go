@@ -162,6 +162,13 @@ func resolveWorkspace(d Deps) (workspace, error) {
 	if err != nil {
 		return workspace{}, lore("ここに結界は張れません", err)
 	}
+	if p.IgnoredGit != "" {
+		// 見つけた .git を使わなかったときは、今いるフォルダをプロジェクトにした理由を知らせる。
+		// 黙っていると、サブフォルダごとにコンテナができたり、sigil commit が分かりにくいエラーになったりする。
+		// パスはコンテナのコードが決められるので、見える形に直す
+		info(d, "注意: %s は使いません（%s）。%s をプロジェクトにします",
+			ui.Escape(p.IgnoredGit), p.IgnoredGitReason, ui.Escape(p.Root))
+	}
 	realCwd, err := filepath.EvalSymlinks(cwd)
 	if err != nil {
 		realCwd = cwd

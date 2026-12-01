@@ -162,6 +162,30 @@ func TestNoGitWarnsAndContinues(t *testing.T) {
 	}
 }
 
+// シンボリックリンクの .git はマウントしない（/code-review の指摘）。docker は -v のホスト側のリンクをたどるので、
+// マウントすると、リンク先（~/.ssh など）がコンテナから読める。使わなかったことと理由は知らせる。
+func TestSymlinkedGitNotMounted(t *testing.T) {
+	e := newEnv(t)
+	secret := filepath.Join(filepath.Dir(e.home), "secret")
+	mustMkdir(t, secret)
+	git := filepath.Join(e.proj, ".git")
+	os.Remove(git)
+	if err := os.Symlink(secret, git); err != nil {
+		t.Fatal(err)
+	}
+	if code := e.run(); code != 0 {
+		t.Fatal(e.stderr.String())
+	}
+	for _, a := range e.runArgs() {
+		if strings.Contains(a, ".git") || strings.Contains(a, secret) {
+			t.Errorf("リンクの .git をマウントしている: %s", a)
+		}
+	}
+	if !strings.Contains(e.stderr.String(), "注意: "+git+" は使いません（シンボリックリンク）") {
+		t.Errorf("stderr = %q", e.stderr.String())
+	}
+}
+
 func TestNvimConfigMountedReadOnlyWhenPresent(t *testing.T) {
 	e := newEnv(t)
 	mustMkdir(t, filepath.Join(e.home, ".config", "nvim"))

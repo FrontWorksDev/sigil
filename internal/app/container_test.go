@@ -186,6 +186,26 @@ func TestSymlinkedGitNotMounted(t *testing.T) {
 	}
 }
 
+// 使わなかった .git の注意で、改行を含むフォルダ名（コンテナのコードが作れる）から、偽の sigil: の行を作らせない。
+func TestIgnoredGitNoticeEscapesNewline(t *testing.T) {
+	e := newEnv(t)
+	// ":" はマウントできないので Resolve が先に止める。":" のない偽の行にする
+	sub := filepath.Join(e.proj, "x\nsigil 偽の行")
+	mustMkdir(t, sub)
+	if err := os.Symlink(filepath.Join(e.proj, ".git"), filepath.Join(sub, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	e.cwd = sub
+	e.runner.on("docker volume inspect", labelsJSON(sub), nil)
+	e.run()
+	if strings.Contains(e.stderr.String(), "\nsigil 偽の行") {
+		t.Errorf("改行がそのまま出た: %q", e.stderr.String())
+	}
+	if !strings.Contains(e.stderr.String(), "x^Jsigil 偽の行/.git は使いません") {
+		t.Errorf("stderr = %q", e.stderr.String())
+	}
+}
+
 func TestNvimConfigMountedReadOnlyWhenPresent(t *testing.T) {
 	e := newEnv(t)
 	mustMkdir(t, filepath.Join(e.home, ".config", "nvim"))

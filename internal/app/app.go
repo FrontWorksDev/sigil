@@ -165,9 +165,10 @@ func resolveWorkspace(d Deps) (workspace, error) {
 	if p.IgnoredGit != "" {
 		// 見つけた .git を使わなかったときは、今いるフォルダをプロジェクトにした理由を知らせる。
 		// 黙っていると、サブフォルダごとにコンテナができたり、sigil commit が分かりにくいエラーになったりする。
-		// パスはコンテナのコードが決められるので、見える形に直す
+		// パスはコンテナのコードが決められるので、見える形に直す。改行で偽の sigil: の行を作られないよう、
+		// 改行とタブも見える形にする（EscapeLine）
 		info(d, "注意: %s は使いません（%s）。%s をプロジェクトにします",
-			ui.Escape(p.IgnoredGit), p.IgnoredGitReason, ui.Escape(p.Root))
+			ui.EscapeLine(p.IgnoredGit), p.IgnoredGitReason, ui.EscapeLine(p.Root))
 	}
 	realCwd, err := filepath.EvalSymlinks(cwd)
 	if err != nil {

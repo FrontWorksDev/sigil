@@ -122,3 +122,49 @@ func TestRelativeXDGIgnored(t *testing.T) {
 		}
 	}
 }
+
+// 以下は、run の順序と条件を守るテスト（issue #24 の PR 2 で run を整理したときに足した。それまでテストで
+// 守られていなかったもの）。
+
+// build と ls はプロジェクトを特定しない。結界を張れない場所（ホーム）でも動く。
+func TestBuildAndLsDoNotResolveProject(t *testing.T) {
+	for cmd, want := range map[string]string{"build": "docker build", "ls": "docker ps -a --filter label=sigil.project"} {
+		e := newEnv(t)
+		e.cwd = e.home
+		if code := e.run(cmd); code != 0 {
+			t.Errorf("%s: code = %d, stderr = %s", cmd, code, e.stderr.String())
+		}
+		if len(e.runner.find(want)) == 0 {
+			t.Errorf("%s: %s を呼ばない: %v", cmd, want, e.runner.calls)
+		}
+	}
+}
+
+// help と --version は、op run から起動し直された側でも、op の一時フォルダに触れない。
+func TestHelpAndVersionLeaveOpTemp(t *testing.T) {
+	for _, cmd := range []string{"help", "--version"} {
+		dir := t.TempDir()
+		e := newEnv(t)
+		e.vars["SIGIL_INNER"] = "1"
+		e.vars["SIGIL_OP_TMP"] = dir
+		if code := e.run(cmd); code != 0 {
+			t.Fatalf("%s: code = %d, stderr = %s", cmd, code, e.stderr.String())
+		}
+		if _, err := os.Stat(dir); err != nil {
+			t.Errorf("%s: 一時フォルダを消した: %v", cmd, err)
+		}
+	}
+}
+
+// 改名前の環境変数の注意は、op run から起動し直された側では出さない（起動し直す前に出しているので、二重にしない）。
+func TestInnerDoesNotWarnLegacyEnv(t *testing.T) {
+	e := newEnv(t)
+	e.vars["SIGIL_INNER"] = "1"
+	e.vars["DEVBOX_IMAGE"] = "devbox:custom"
+	if code := e.run("ls"); code != 0 {
+		t.Fatalf("code = %d, stderr = %s", code, e.stderr.String())
+	}
+	if strings.Contains(e.stderr.String(), "DEVBOX_IMAGE") {
+		t.Errorf("起動し直された側で注意した: %q", e.stderr.String())
+	}
+}

@@ -61,8 +61,14 @@ func first(args []string) string {
 	return args[0]
 }
 
+// run は、サブコマンドごとに、要るものだけを用意してから動く。順序には理由がある（設計書 5 章・12 章）:
+//  1. help / --version は、docker の有無も op の一時ファイルも見ずに答える
+//  2. 環境の下準備（op の一時ファイルを消す、改名前の環境変数の注意）と、docker の確認。commit は docker がなくても止めない
+//  3. build / ls は、プロジェクトを特定しない
+//  4. それ以外は、プロジェクトを特定してから動く。結界を張れない場所なら、docker を呼ぶ前に止める
 func run(args []string, d Deps) error {
-	switch first(args) {
+	name := first(args)
+	switch name {
 	case "help", "-h", "--help":
 		// 標準出力が端末のときだけバナーを付ける（パイプでは説明だけにする）
 		newStdoutUI(d).Banner()
@@ -81,27 +87,18 @@ func run(args []string, d Deps) error {
 		return nil
 	}
 
-	// op run から起動し直された側では、op run に渡した一時ファイルはもう読まれているので消す。
-	// 中身は参照（op://...）だけで秘密の値ではないが、残しておく理由もない。
-	_, inner := d.LookupEnv(secret.InnerEnv)
-	if inner {
-		if dir, ok := d.LookupEnv(opTempEnv); ok && dir != "" {
-			removeOpTemp(dir)
-		}
-	} else {
-		warnLegacyEnv(d)
-	}
+	prepareEnv(d)
 
 	// commit は、コンテナでフックを実行するときだけ docker を使う。フックのないリポジトリでは
 	// docker がなくてもコミットできるよう、ここでは止めない（要るときに commitCmd が同じエラーにする）。
 	dockerPath, err := d.LookPath("docker")
-	if err != nil && first(args) != "commit" {
+	if err != nil && name != "commit" {
 		return errNoDocker()
 	}
 	client := docker.Client{R: d.Runner, Stderr: d.Stderr}
 	u := newUI(d)
 
-	switch first(args) {
+	switch name {
 	case "build":
 		return build(d, u, args[1:])
 	case "ls":
@@ -109,36 +106,72 @@ func run(args []string, d Deps) error {
 	}
 
 	// ここから先はプロジェクトを特定してから動く。危険な場所なら、docker を呼ぶ前に止める。
-	cwd, err := d.Getwd()
+	w, err := resolveWorkspace(d)
 	if err != nil {
 		return err
+	}
+	switch name {
+	case "stop":
+		return stop(d, client, w.p)
+	case "purge":
+		return purge(d, client, w.p)
+	case "commit":
+		// -- の後ろのパスは今いるフォルダから読むので、Root と同じくリンクを解いた cwd を渡す
+		return commitCmd(d, u, w.p, w.cwd, args[1:])
+	}
+	return enter(d, u, client, dockerPath, w, args)
+}
+
+// prepareEnv は、op run から起動し直された側なら、op run に渡した一時ファイルを消す。
+// 一時ファイルはもう読まれている。中身は参照（op://...）だけで秘密の値ではないが、残しておく理由もない。
+// 起動し直された側でなければ、改名前の環境変数の注意を出す（起動し直した側で二重に出さないため）。
+func prepareEnv(d Deps) {
+	if _, inner := d.LookupEnv(secret.InnerEnv); inner {
+		if dir, ok := d.LookupEnv(opTempEnv); ok && dir != "" {
+			removeOpTemp(dir)
+		}
+		return
+	}
+	warnLegacyEnv(d)
+}
+
+// workspace は、特定したプロジェクトと、その周りの場所。
+type workspace struct {
+	p    project.Project
+	home string
+	dirs dirs
+	// cwd は、シンボリックリンクを解いたカレントディレクトリ（Root も解決済みなので、比べられるように）。
+	// 解けなければ、そのままの cwd。
+	cwd string
+}
+
+// resolveWorkspace は、カレントディレクトリからプロジェクトを特定する。結界を張れない場所ならエラー。
+func resolveWorkspace(d Deps) (workspace, error) {
+	cwd, err := d.Getwd()
+	if err != nil {
+		return workspace{}, err
 	}
 	home, err := d.UserHomeDir()
 	if err != nil {
-		return err
+		return workspace{}, err
 	}
-	dirs := newDirs(d, home)
+	dd := newDirs(d, home)
 	// sigil の設定と承認記録もマウントさせない（コンテナから書き換えられると、承認を偽造できる）。
 	// プロジェクトは .git の場所で決め、git は呼ばない（設計書 24 章）
-	p, err := project.Resolve(cwd, home, []string{dirs.config, dirs.state})
+	p, err := project.Resolve(cwd, home, []string{dd.config, dd.state})
 	if err != nil {
-		return lore("ここに結界は張れません", err)
+		return workspace{}, lore("ここに結界は張れません", err)
 	}
-
-	switch first(args) {
-	case "stop":
-		return stop(d, client, p)
-	case "purge":
-		return purge(d, client, p)
-	case "commit":
-		// -- の後ろのパスは今いるフォルダから読むので、Root と同じくリンクを解いた cwd を渡す
-		realCwd, err := filepath.EvalSymlinks(cwd)
-		if err != nil {
-			realCwd = cwd
-		}
-		return commitCmd(d, u, p, realCwd, args[1:])
+	realCwd, err := filepath.EvalSymlinks(cwd)
+	if err != nil {
+		realCwd = cwd
 	}
+	return workspace{p: p, home: home, dirs: dd, cwd: realCwd}, nil
+}
 
+// enter は、コンテナを用意し（なければ作り）、docker exec に置き換えてコマンドを実行する。
+// sigil check、sigil -- <command...>、sigil <command...>、引数なし（ログインシェル）を受け持つ。
+func enter(d Deps, u *ui.UI, client docker.Client, dockerPath string, w workspace, args []string) error {
 	cmd := args
 	switch first(args) {
 	case "check":
@@ -153,7 +186,7 @@ func run(args []string, d Deps) error {
 		cmd = []string{"bash", "-l"}
 	}
 
-	replaced, err := ensureContainer(d, u, client, p, home, dirs, args)
+	replaced, err := ensureContainer(d, u, client, w.p, w.home, w.dirs, args)
 	if err != nil {
 		return err
 	}
@@ -163,11 +196,6 @@ func run(args []string, d Deps) error {
 		return nil
 	}
 
-	// 作業フォルダは、シンボリックリンクを解決した cwd から決める（Root も解決済みなので）
-	realCwd, err := filepath.EvalSymlinks(cwd)
-	if err != nil {
-		realCwd = cwd
-	}
 	// sigil check の色は、コンテナ内の sigil-check が決める（標準出力が端末なら色を付ける）。
 	// ホストで NO_COLOR / SIGIL_PLAIN などにより色を止めているときは、それを伝える。
 	// 値は秘密ではないので、コマンドラインに載せてよい。
@@ -175,8 +203,9 @@ func run(args []string, d Deps) error {
 	if first(args) == "check" && ui.DetectMode(d.StdoutIsTerminal(), d.LookupEnv) != ui.Color {
 		env = []string{"NO_COLOR=1"}
 	}
+	// 作業フォルダは、シンボリックリンクを解決した cwd から決める（Root も解決済みなので）
 	argv := append([]string{"docker"},
-		docker.ExecArgs(p.ContainerName, p.Workdir(realCwd), d.IsTerminal(), env, cmd)...)
+		docker.ExecArgs(w.p.ContainerName, w.p.Workdir(w.cwd), d.IsTerminal(), env, cmd)...)
 	// docker に置き換え、Neovim や Claude Code に端末をそのまま渡す。
 	// 置き換える前に、演出で変えた端末の状態（カーソルの非表示、色、描いていた行）を必ず戻す。
 	// 戻さないと、Neovim や Claude Code の画面が壊れる。

@@ -206,7 +206,7 @@ func realTemp(t *testing.T) string {
 	}
 	// Resolve は上の階層の .git も見るので、一時フォルダの上に .git があると前提が崩れる
 	// （TMPDIR をリポジトリの中にした環境など）。分かりにくい失敗にせず、理由を出して飛ばす
-	if top, ok := findRepoTop(d); ok {
+	if top, ok, _, _ := findRepoTop(d); ok {
 		t.Skipf("一時フォルダ %s の上に .git（%s）があるので、このテストは実行できません", d, top)
 	}
 	return d
@@ -319,7 +319,7 @@ func TestResolveIgnoresForeignOwnedGit(t *testing.T) {
 		t.Errorf("Root = %q, want %q", p.Root, mine)
 	}
 	// .git の中で実行したときも同じ
-	if top, ok := findRepoTop(filepath.Join(shared, ".git")); ok || top != filepath.Join(shared, ".git") {
+	if top, ok, _, _ := findRepoTop(filepath.Join(shared, ".git")); ok || top != filepath.Join(shared, ".git") {
 		t.Errorf("findRepoTop(.git の中) = (%q, %v)", top, ok)
 	}
 }
@@ -349,23 +349,54 @@ func TestResolveIgnoresForeignGitLink(t *testing.T) {
 	}
 }
 
-// 先のない .git のリンクは .git とみなさない。読み取り専用マウント（HasGit、os.Stat）と判定をそろえ、
-// マウントされない .git でプロジェクトを決めないため（消されると、プロジェクトが上に広がる）。
-func TestResolveSkipsDanglingGitLink(t *testing.T) {
+// シンボリックリンクの .git は、先が何であっても使わず、cwd をプロジェクトにする（/code-review の指摘）。
+// docker は -v のホスト側のリンクをたどるので、<root>/.git を読み取り専用でマウントすると、リンク先（~/.ssh など）が
+// コンテナから読める。リンクはコンテナのコードがサブフォルダに作れる。先のないリンクも同じ（消されても上に広がらない）。
+func TestResolveIgnoresGitSymlink(t *testing.T) {
 	base := realTemp(t)
-	proj := filepath.Join(base, "proj")
-	sub := filepath.Join(proj, "sub")
-	mustMkdir(t, filepath.Join(proj, ".git"))
-	mustMkdir(t, sub)
-	if err := os.Symlink(filepath.Join(base, "nowhere"), filepath.Join(sub, ".git")); err != nil {
+	other := filepath.Join(base, "other")
+	mustMkdir(t, filepath.Join(other, ".git"))
+	for name, target := range map[string]string{
+		"自分の .git": filepath.Join(other, ".git"),
+		"自分のフォルダ":  other,
+		"ルート":      "/",
+		"先のないリンク":  filepath.Join(base, "nowhere"),
+	} {
+		proj := filepath.Join(base, "proj-"+strconv.Itoa(len(target)))
+		sub := filepath.Join(proj, "sub")
+		mustMkdir(t, filepath.Join(proj, ".git"))
+		mustMkdir(t, sub)
+		link := filepath.Join(sub, ".git")
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		p, err := Resolve(sub, "/nonexistent-home", nil)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if p.Root != sub || p.IgnoredGit != link || p.IgnoredGitReason != "シンボリックリンク" {
+			t.Errorf("%s: Root = %q, IgnoredGit = %q (%q)", name, p.Root, p.IgnoredGit, p.IgnoredGitReason)
+		}
+		if PlainGit(sub) {
+			t.Errorf("%s: PlainGit がリンクを本物の .git とみなした", name)
+		}
+	}
+}
+
+// PlainGit は、本物のフォルダかファイルの .git だけを true にする（読み取り専用でマウントしてよいもの）。
+func TestPlainGit(t *testing.T) {
+	base := realTemp(t)
+	dir := filepath.Join(base, "dir")
+	file := filepath.Join(base, "file")
+	none := filepath.Join(base, "none")
+	mustMkdir(t, filepath.Join(dir, ".git"))
+	mustMkdir(t, file)
+	mustMkdir(t, none)
+	if err := os.WriteFile(filepath.Join(file, ".git"), []byte("gitdir: x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	p, err := Resolve(sub, "/nonexistent-home", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if p.Root != proj {
-		t.Errorf("Root = %q, want %q", p.Root, proj)
+	if !PlainGit(dir) || !PlainGit(file) || PlainGit(none) {
+		t.Errorf("dir = %v, file = %v, none = %v", PlainGit(dir), PlainGit(file), PlainGit(none))
 	}
 }
 
@@ -391,7 +422,7 @@ func TestResolveIgnoresGitInForeignFolder(t *testing.T) {
 	}
 	// .git の中で実行したときも同じ
 	in := filepath.Join(shared, ".git")
-	if top, ok := findRepoTop(in); ok || top != in {
+	if top, ok, _, _ := findRepoTop(in); ok || top != in {
 		t.Errorf("findRepoTop(.git の中) = (%q, %v)", top, ok)
 	}
 }

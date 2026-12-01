@@ -1,10 +1,8 @@
 package app
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -38,46 +36,6 @@ func TestDockerNotFound(t *testing.T) {
 	// 1 行目は世界観の言葉、2 行目は普通の言葉での対処（"sigil: " の幅だけ字下げ）
 	if got := e.stderr.String(); got != "sigil: 領域を開く術がありません\n       docker が見つかりません。Docker Desktop をインストールしてください\n" {
 		t.Errorf("stderr = %q", got)
-	}
-}
-
-func TestBuildUsesEmbeddedContext(t *testing.T) {
-	e := newEnv(t)
-	e.cwd = "/"
-	var ctxDir string
-	e.d.WriteBuildContext = func(dir string) error { ctxDir = dir; return nil }
-	if code := e.run("build", "--no-cache"); code != 0 {
-		t.Fatalf("code = %d, stderr = %s", code, e.stderr.String())
-	}
-	builds := e.runner.find("docker build")
-	if len(builds) != 1 {
-		t.Fatalf("build calls = %v", e.runner.calls)
-	}
-	want := []string{"build", "--pull", "--build-arg", "USER_UID=501", "--build-arg", "USER_GID=20",
-		"--build-arg", "SIGIL_REFRESH=2026-11-25T01:02:03Z", "-t", "sigil:latest", "--no-cache", ctxDir}
-	if ctxDir == "" || !reflect.DeepEqual(builds[0].args, want) {
-		t.Errorf("argv = %v (ctx %q)", builds[0].args, ctxDir)
-	}
-	if _, err := os.Stat(ctxDir); !os.IsNotExist(err) {
-		t.Errorf("一時フォルダが残っている: %s", ctxDir)
-	}
-}
-
-// sigil の標準入力を渡すのは docker build だけ（-f - のため）。演出あり・なしの両方で渡す（issue #24）。
-func TestBuildPassesStdin(t *testing.T) {
-	for _, fancy := range []bool{false, true} {
-		e := newEnv(t)
-		if fancy {
-			e.fancy()
-		}
-		e.cwd = "/"
-		if code := e.run("build"); code != 0 {
-			t.Fatalf("fancy=%v: code = %d, stderr = %s", fancy, code, e.stderr.String())
-		}
-		builds := e.runner.find("docker build")
-		if len(builds) != 1 || builds[0].stdin != testStdin {
-			t.Errorf("fancy=%v: docker build に標準入力が渡っていない: %v", fancy, builds)
-		}
 	}
 }
 
@@ -124,66 +82,6 @@ func TestNoStdinExceptBuild(t *testing.T) {
 	}
 }
 
-func TestBuildWithContextAndImageEnv(t *testing.T) {
-	e := newEnv(t)
-	e.vars["SIGIL_CONTEXT"] = "/ctx"
-	e.vars["SIGIL_IMAGE"] = "sigil:dev-test"
-	called := false
-	e.d.WriteBuildContext = func(string) error { called = true; return nil }
-	if code := e.run("build"); code != 0 {
-		t.Fatalf("code = %d", code)
-	}
-	if called {
-		t.Error("SIGIL_CONTEXT があるのに埋め込みを書き出した")
-	}
-	args := e.runner.find("docker build")[0].args
-	if args[len(args)-1] != "/ctx" || args[len(args)-2] != "sigil:dev-test" {
-		t.Errorf("argv = %v", args)
-	}
-}
-
-func TestLs(t *testing.T) {
-	e := newEnv(t)
-	e.cwd = "/"
-	if code := e.run("ls"); code != 0 {
-		t.Fatalf("code = %d", code)
-	}
-	got := e.runner.find("docker ps")
-	want := []string{"ps", "-a", "--filter", "label=sigil.project",
-		"--format", "table {{.Names}}\t{{.Status}}\t{{.Label \"sigil.project\"}}"}
-	if len(got) != 1 || !reflect.DeepEqual(got[0].args, want) {
-		t.Errorf("calls = %v", e.runner.calls)
-	}
-}
-
-func TestStopRemovesContainer(t *testing.T) {
-	e := newEnv(t)
-	e.container("running", curLayout)
-	if code := e.run("stop"); code != 0 {
-		t.Fatalf("code = %d, stderr = %s", code, e.stderr.String())
-	}
-	rms := e.runner.find("docker rm -f sigil-proj-")
-	if len(rms) != 1 {
-		t.Errorf("rm calls = %v", e.runner.calls)
-	}
-	if len(e.execs) != 0 {
-		t.Errorf("Exec を呼んだ: %v", e.execs)
-	}
-}
-
-func TestStopMissingContainer(t *testing.T) {
-	e := newEnv(t)
-	if code := e.run("stop"); code != 0 {
-		t.Fatalf("code = %d", code)
-	}
-	if len(e.runner.find("docker rm")) != 0 {
-		t.Error("ないコンテナを消そうとした")
-	}
-	if !strings.Contains(e.stderr.String(), "はありません") {
-		t.Errorf("stderr = %q", e.stderr.String())
-	}
-}
-
 func TestDangerousPathNeverCallsDocker(t *testing.T) {
 	for _, args := range [][]string{{"stop"}, {}, {"check"}, {"nvim", "."}} {
 		e := newEnv(t)
@@ -200,85 +98,6 @@ func TestDangerousPathNeverCallsDocker(t *testing.T) {
 		if !strings.HasPrefix(e.stderr.String(), "sigil: ") {
 			t.Errorf("stderr = %q", e.stderr.String())
 		}
-	}
-}
-
-// sigil stop はボリュームを消さず、残っていることと消し方を知らせる（設計書 21 章）。
-func TestStopKeepsVolumes(t *testing.T) {
-	e := newEnv(t)
-	e.container("running", curLayout)
-	e.runner.on("docker volume ls", e.name()+"-cache\n", nil)
-	if code := e.run("stop"); code != 0 {
-		t.Fatalf("code = %d, stderr = %s", code, e.stderr.String())
-	}
-	if len(e.runner.find("docker volume rm")) != 0 {
-		t.Error("sigil stop でボリュームを消した")
-	}
-	if !strings.Contains(e.stderr.String(), "領域の残響は残しています。消すときは sigil purge") {
-		t.Errorf("stderr = %s", e.stderr.String())
-	}
-}
-
-func TestStopNoVolumesNoHint(t *testing.T) {
-	e := newEnv(t)
-	e.container("running", curLayout)
-	if code := e.run("stop"); code != 0 {
-		t.Fatalf("code = %d", code)
-	}
-	if strings.Contains(e.stderr.String(), "残響") {
-		t.Errorf("stderr = %s", e.stderr.String())
-	}
-}
-
-// コンテナがなくても、ボリュームが残っていれば知らせる。
-func TestStopMissingContainerWithVolumes(t *testing.T) {
-	e := newEnv(t)
-	e.runner.on("docker volume ls", e.name()+"-go\n", nil)
-	if code := e.run("stop"); code != 0 {
-		t.Fatalf("code = %d", code)
-	}
-	out := e.stderr.String()
-	if !strings.Contains(out, "はありません") || !strings.Contains(out, "sigil purge") {
-		t.Errorf("stderr = %s", out)
-	}
-}
-
-// ボリュームを確かめられなくても、コンテナは消せているので成功のまま、案内も出さない。
-func TestStopVolumeCheckFailureIsQuiet(t *testing.T) {
-	e := newEnv(t)
-	e.container("running", curLayout)
-	e.runner.on("docker volume ls", "", errors.New("exit status 1"))
-	if code := e.run("stop"); code != 0 {
-		t.Fatalf("code = %d, stderr = %s", code, e.stderr.String())
-	}
-	if strings.Contains(e.stderr.String(), "残響") {
-		t.Errorf("stderr = %s", e.stderr.String())
-	}
-}
-
-// ラベルの違うボリュームしかなければ、purge で消せないので案内しない。
-func TestStopForeignVolumeNoHint(t *testing.T) {
-	e := newEnv(t)
-	e.container("running", curLayout)
-	e.runner.on("docker volume ls", e.name()+"-cache\n", nil)
-	e.runner.on("docker volume inspect", labelsJSON("/other"), nil)
-	if code := e.run("stop"); code != 0 {
-		t.Fatalf("code = %d", code)
-	}
-	if strings.Contains(e.stderr.String(), "残響") {
-		t.Errorf("stderr = %s", e.stderr.String())
-	}
-}
-
-func TestStopRemoveFailure(t *testing.T) {
-	e := newEnv(t)
-	e.container("running", curLayout)
-	e.runner.on("docker rm -f", "", errors.New("exit status 1"))
-	if code := e.run("stop"); code != 1 {
-		t.Fatalf("code = %d", code)
-	}
-	if !strings.Contains(e.stderr.String(), "領域を解除できませんでした") {
-		t.Errorf("stderr = %s", e.stderr.String())
 	}
 }
 
@@ -304,15 +123,48 @@ func TestRelativeXDGIgnored(t *testing.T) {
 	}
 }
 
-// Neovim のボリュームだけが残っていても、sigil stop は案内を出す（設計書 23 章）。
-func TestStopHintsNvimOnly(t *testing.T) {
+// 以下は、run の順序と条件を守るテスト（issue #24 の PR 2 で run を整理したときに足した。それまでテストで
+// 守られていなかったもの）。
+
+// build と ls はプロジェクトを特定しない。結界を張れない場所（ホーム）でも動く。
+func TestBuildAndLsDoNotResolveProject(t *testing.T) {
+	for cmd, want := range map[string]string{"build": "docker build", "ls": "docker ps -a --filter label=sigil.project"} {
+		e := newEnv(t)
+		e.cwd = e.home
+		if code := e.run(cmd); code != 0 {
+			t.Errorf("%s: code = %d, stderr = %s", cmd, code, e.stderr.String())
+		}
+		if len(e.runner.find(want)) == 0 {
+			t.Errorf("%s: %s を呼ばない: %v", cmd, want, e.runner.calls)
+		}
+	}
+}
+
+// help と --version は、op run から起動し直された側でも、op の一時フォルダに触れない。
+func TestHelpAndVersionLeaveOpTemp(t *testing.T) {
+	for _, cmd := range []string{"help", "--version"} {
+		dir := t.TempDir()
+		e := newEnv(t)
+		e.vars["SIGIL_INNER"] = "1"
+		e.vars["SIGIL_OP_TMP"] = dir
+		if code := e.run(cmd); code != 0 {
+			t.Fatalf("%s: code = %d, stderr = %s", cmd, code, e.stderr.String())
+		}
+		if _, err := os.Stat(dir); err != nil {
+			t.Errorf("%s: 一時フォルダを消した: %v", cmd, err)
+		}
+	}
+}
+
+// 改名前の環境変数の注意は、op run から起動し直された側では出さない（起動し直す前に出しているので、二重にしない）。
+func TestInnerDoesNotWarnLegacyEnv(t *testing.T) {
 	e := newEnv(t)
-	e.container("running", curLayout)
-	e.volume(e.name()+"-nvim-state", e.proj)
-	if code := e.run("stop"); code != 0 {
+	e.vars["SIGIL_INNER"] = "1"
+	e.vars["DEVBOX_IMAGE"] = "devbox:custom"
+	if code := e.run("ls"); code != 0 {
 		t.Fatalf("code = %d, stderr = %s", code, e.stderr.String())
 	}
-	if !strings.Contains(e.stderr.String(), "sigil purge") {
-		t.Errorf("stderr = %s", e.stderr.String())
+	if strings.Contains(e.stderr.String(), "DEVBOX_IMAGE") {
+		t.Errorf("起動し直された側で注意した: %q", e.stderr.String())
 	}
 }

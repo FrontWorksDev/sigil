@@ -21,6 +21,11 @@ type Project struct {
 	Key           string // Root の SHA-256 の先頭 8 文字。承認記録のファイル名にも使う
 	ContainerName string // sigil-<safe>-<key>
 	ContainerPath string // /workspace/<フォルダ名>
+
+	// IgnoredGit は、Resolve が見つけたのに使わなかった .git の場所（なければ空）。IgnoredGitReason はその理由。
+	// cwd をプロジェクトにした理由を、利用者に知らせるため。
+	IgnoredGit       string
+	IgnoredGitReason string
 }
 
 // New は解決済みの絶対パス root から Project を作る。
@@ -310,7 +315,7 @@ func Resolve(cwd, home string, extra []string) (Project, error) {
 		home = h
 	}
 
-	root, isRepo := findRepoTop(cwd)
+	root, isRepo, ignored, reason := findRepoTop(cwd)
 	root, err = filepath.EvalSymlinks(root)
 	if err != nil {
 		return Project{}, err
@@ -331,50 +336,52 @@ func Resolve(cwd, home string, extra []string) (Project, error) {
 			return Project{}, err
 		}
 	}
-	return New(root), nil
+	p := New(root)
+	p.IgnoredGit, p.IgnoredGitReason = ignored, reason
+	return p, nil
 }
 
 // findRepoTop は、dir から上へ .git（フォルダでもファイルでもよい）を探し、それがある場所を返す。
 // 見つからなければ dir と false を返す。.git の中で実行したとき（dir が .git の中）は、
-// その .git を持つリポジトリの最上位を返す。
+// その .git を持つリポジトリの最上位を返す。最初に見つけた .git を使わなかったときは、その場所と理由も返す
+// （利用者に知らせるため）。
 //
 // .git の中身（config、gitdir:）は読まない。返す場所は必ず dir かその上なので、
 // コンテナのコードが .git を書き換えても、cwd と関係のない場所をプロジェクトにはできない。
 // プロジェクトの最上位の .git は読み取り専用でマウントしている（8 章）ので、コンテナから消して
 // 上の階層をプロジェクトにすることもできない。
 //
-// .git は、リンクそのもの（os.Lstat）とリンク先（os.Stat）の両方を確かめる（checkGit）。
-//   - 先のないリンクは .git と数えない。読み取り専用マウントを付けるかの判定（app の HasGit、os.Stat）と
-//     そろえ、マウントされない .git でプロジェクトを決めないため。
-//   - 最初に見つけた .git が、リンクそのものかリンク先のどちらかでも自分のものでなければ、それより上は見ずに
-//     dir を返す（git の safe.directory と同じ考え）。/Users/Shared や /private/tmp のような誰でも書ける
-//     フォルダに、ほかのユーザーが .git を置くと、その下で実行したときにフォルダ全体を書き込み可能で
-//     マウントさせられるため（/code-review の指摘）。リンク先だけを見ると、自分のリポジトリの .git への
-//     リンクを置かれたときに通ってしまう（自動のセキュリティレビューの指摘）。
-//   - .git を置いたフォルダ（最上位にする場所）も自分のものでなければならない（checkRepo）。macOS では
-//     ほかのユーザーのファイルにもハードリンクを作れるので、/Users/Shared/.git として自分のファイル
-//     （/private/tmp の一時ファイルなど）へのハードリンクを置かれると、.git の持ち主の確かめは通ってしまう
-//     （コミット後の独立したセキュリティレビューの指摘）。フォルダはハードリンクできず、ほかのユーザーが
-//     自分の持ち物のフォルダを作ることもできない。念のため、ハードリンクが複数あるファイルの .git も
-//     自分のものとみなさない（git が作る .git ファイルをハードリンクする正当な理由はない）。
-func findRepoTop(dir string) (string, bool) {
+// 最初に見つけた .git が次のどれかなら、それより上は見ずに dir を返す（git の safe.directory と同じ考え。checkRepo）。
+//   - シンボリックリンク。docker は -v のホスト側のリンクをたどるので、<root>/.git を読み取り専用でマウントすると、
+//     リンク先（~/.ssh など）がコンテナから読める。リンクはコンテナのコードがサブフォルダに作れる
+//     （/code-review の指摘。実機で確かめた）。git がリンクの .git を作ることはない
+//   - フォルダでも普通のファイルでもない
+//   - 自分のものでない。/Users/Shared や /private/tmp のような誰でも書けるフォルダに、ほかのユーザーが .git を
+//     置くと、その下で実行したときにフォルダ全体を書き込み可能でマウントさせられるため（/code-review の指摘）
+//   - ハードリンクが複数ある普通のファイル。macOS ではほかのユーザーのファイルにもハードリンクを作れるので、
+//     持ち主の確かめだけでは、自分のファイルへのハードリンクを置かれたときに通ってしまう
+//   - .git を置いたフォルダ（最上位にする場所）が自分のものでない。フォルダはハードリンクできず、ほかのユーザーが
+//     自分の持ち物のフォルダを作ることもできないので、ハードリンクの手口はここで確実に止まる
+//     （コミット後の独立したセキュリティレビューの指摘）
+func findRepoTop(dir string) (root string, isRepo bool, ignored, reason string) {
 	for p := dir; ; {
 		if filepath.Base(p) == ".git" {
 			// .git の中では、その親がリポジトリの最上位
-			if checkRepo(filepath.Dir(p), p) != gitMine {
-				return dir, false
+			if st, why := checkRepo(filepath.Dir(p), p); st != gitMine {
+				return dir, false, p, why
 			}
-			return filepath.Dir(p), true
+			return filepath.Dir(p), true, "", ""
 		}
-		switch checkRepo(p, filepath.Join(p, ".git")) {
+		git := filepath.Join(p, ".git")
+		switch st, why := checkRepo(p, git); st {
 		case gitMine:
-			return p, true
+			return p, true, "", ""
 		case gitForeign:
-			return dir, false
+			return dir, false, git, why
 		}
 		parent := filepath.Dir(p)
 		if parent == p {
-			return dir, false
+			return dir, false, "", ""
 		}
 		p = parent
 	}
@@ -383,49 +390,53 @@ func findRepoTop(dir string) (string, bool) {
 type gitState int
 
 const (
-	gitNone    gitState = iota // ない、または先のないリンク（上の階層を探し続ける）
-	gitMine                    // リンクそのものもリンク先も自分のもの
-	gitForeign                 // どちらかが自分のものでない、または確かめられない
+	gitNone    gitState = iota // ない（上の階層を探し続ける）
+	gitMine                    // 自分の、本物のフォルダかファイル
+	gitForeign                 // 使わない（理由は checkGit / checkRepo が返す）
 )
 
-// checkRepo は、root をリポジトリの最上位にしてよいかを、root 自身と git（root の .git）の持ち主で判定する。
+// checkRepo は、root をリポジトリの最上位にしてよいかを、git（root の .git）と root 自身で判定する。
 // .git がなければ gitNone（root の持ち主は問わず、上の階層を探し続ける）。
-func checkRepo(root, git string) gitState {
-	st := checkGit(git)
+func checkRepo(root, git string) (gitState, string) {
+	st, why := checkGit(git)
 	if st != gitMine {
-		return st
+		return st, why
 	}
 	fi, err := os.Lstat(root)
 	if err != nil || !ownedByMe(fi) {
-		return gitForeign
+		return gitForeign, "置いたフォルダが、ほかのユーザーのもの"
 	}
-	return gitMine
+	return gitMine, ""
 }
 
-// checkGit は path（.git）を、リンクそのものとリンク先の両方の持ち主で判定する。
-func checkGit(path string) gitState {
-	li, err := os.Lstat(path)
+// checkGit は path（.git）を、リンクをたどらずに（os.Lstat）判定する。
+func checkGit(path string) (gitState, string) {
+	fi, err := os.Lstat(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return gitNone
+			return gitNone, ""
 		}
-		return gitForeign
+		return gitForeign, "確かめられない"
 	}
-	if !ownedByMe(li) {
-		return gitForeign
+	switch {
+	case fi.Mode()&fs.ModeSymlink != 0:
+		return gitForeign, "シンボリックリンク"
+	case !fi.IsDir() && !fi.Mode().IsRegular():
+		return gitForeign, "フォルダでもファイルでもない"
+	case !ownedByMe(fi):
+		return gitForeign, "ほかのユーザーのもの"
+	case !fi.IsDir() && hardLinked(fi):
+		return gitForeign, "ハードリンクが複数ある"
 	}
-	fi, err := os.Stat(path)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			// 自分の、先のないリンク。マウントされないので .git と数えない
-			return gitNone
-		}
-		return gitForeign
-	}
-	if !ownedByMe(fi) || (!fi.IsDir() && hardLinked(fi)) {
-		return gitForeign
-	}
-	return gitMine
+	return gitMine, ""
+}
+
+// PlainGit は、root/.git が本物のフォルダか普通のファイル（シンボリックリンクではない）かを返す。
+// 読み取り専用でマウントしてよいかの判定に使う。docker は -v のホスト側のリンクをたどるので、
+// リンクの .git をマウントすると、リンク先がコンテナから読めてしまう（findRepoTop と同じ理由）。
+func PlainGit(root string) bool {
+	fi, err := os.Lstat(filepath.Join(root, ".git"))
+	return err == nil && (fi.IsDir() || fi.Mode().IsRegular())
 }
 
 // hardLinked は、fi にハードリンクが複数あるかを返す。分からなければ true（安全側）。

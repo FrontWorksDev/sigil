@@ -162,6 +162,50 @@ func TestNoGitWarnsAndContinues(t *testing.T) {
 	}
 }
 
+// シンボリックリンクの .git はマウントしない（/code-review の指摘）。docker は -v のホスト側のリンクをたどるので、
+// マウントすると、リンク先（~/.ssh など）がコンテナから読める。使わなかったことと理由は知らせる。
+func TestSymlinkedGitNotMounted(t *testing.T) {
+	e := newEnv(t)
+	secret := filepath.Join(filepath.Dir(e.home), "secret")
+	mustMkdir(t, secret)
+	git := filepath.Join(e.proj, ".git")
+	os.Remove(git)
+	if err := os.Symlink(secret, git); err != nil {
+		t.Fatal(err)
+	}
+	if code := e.run(); code != 0 {
+		t.Fatal(e.stderr.String())
+	}
+	for _, a := range e.runArgs() {
+		if strings.Contains(a, ".git") || strings.Contains(a, secret) {
+			t.Errorf("リンクの .git をマウントしている: %s", a)
+		}
+	}
+	if !strings.Contains(e.stderr.String(), "注意: "+git+" は使いません（シンボリックリンク）") {
+		t.Errorf("stderr = %q", e.stderr.String())
+	}
+}
+
+// 使わなかった .git の注意で、改行を含むフォルダ名（コンテナのコードが作れる）から、偽の sigil: の行を作らせない。
+func TestIgnoredGitNoticeEscapesNewline(t *testing.T) {
+	e := newEnv(t)
+	// ":" はマウントできないので Resolve が先に止める。":" のない偽の行にする
+	sub := filepath.Join(e.proj, "x\nsigil 偽の行")
+	mustMkdir(t, sub)
+	if err := os.Symlink(filepath.Join(e.proj, ".git"), filepath.Join(sub, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	e.cwd = sub
+	e.runner.on("docker volume inspect", labelsJSON(sub), nil)
+	e.run()
+	if strings.Contains(e.stderr.String(), "\nsigil 偽の行") {
+		t.Errorf("改行がそのまま出た: %q", e.stderr.String())
+	}
+	if !strings.Contains(e.stderr.String(), "x^Jsigil 偽の行/.git は使いません") {
+		t.Errorf("stderr = %q", e.stderr.String())
+	}
+}
+
 func TestNvimConfigMountedReadOnlyWhenPresent(t *testing.T) {
 	e := newEnv(t)
 	mustMkdir(t, filepath.Join(e.home, ".config", "nvim"))

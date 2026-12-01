@@ -401,6 +401,7 @@ README.md
 - `go:embed` は親フォルダを参照できないので、`image/` 自体を小さなパッケージにする。書き出すのは埋め込んだファイル（と `sigilcheck/go.mod`）だけなので、`embed.go` やテストはビルドコンテキストに入らない。
 - 外部とのやりとりは `app.Deps` にまとめて差し替えられるようにする: コマンドの実行（docker / git / delta。`runner.Runner` 1 つ。標準入力は要る呼び出しだけが明示して渡す。24 章）、キーチェーンを読む `security`、ページャー、`Exec`、`LookPath`、`Getenv` / `Environ`、`Getwd`、`UserHomeDir`、`/dev/tty` を開く関数、端末かどうかの判定（`os.ModeCharDevice` で、標準ライブラリだけで判定）、`Executable`。
 - 本物の `Exec` が成功すると戻ってこない。偽物の `Exec` は nil を返すので、呼んだ直後に必ず `return` する。
+- `app` は 1 つのパッケージのまま、役割ごとにファイルを分け、テストのファイルも対応させる（issue #24）: `app.go`（使い方、サブコマンドの振り分け `run`）、`settings.go`（設定の読み込み、op run に渡す一時ファイル、承認）、`container.go`（コンテナの作成と既存のコンテナ）、`build.go`、`ls.go`、`stop.go`、`purge.go`、`commit*.go`、`keychain.go` / `security.go`（キーチェーン）、`version.go`、`lore.go`（エラーの見せ方）、`deps.go`（差し替える外部とのやりとり）。
 
 ## 13. テストの要件
 

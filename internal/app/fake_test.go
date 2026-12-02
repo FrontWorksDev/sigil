@@ -280,8 +280,13 @@ func (e *testEnv) container(state, layout string) {
 
 // containerWithLabels は container に加えて、コンテナのラベルを足す（sigil.claude など）。
 func (e *testEnv) containerWithLabels(state, layout string, extra map[string]string) {
-	// docker ps は、名前・状態・layout・神託のパスを返す
-	e.runner.on("docker ps -a --filter name=", e.name()+"\t"+state+"\t"+layout+"\t"+extra["sigil.claude"]+"\n", nil)
+	// docker ps は、名前・状態・layout・神託のパス・sigil.git を返す。sigil.git は、指定がなければ
+	// 今の sigil が .git のあるプロジェクトで作ったものと同じ "1"（25 章）
+	git, ok := extra["sigil.git"]
+	if !ok {
+		git = "1"
+	}
+	e.runner.on("docker ps -a --filter name=", e.name()+"\t"+state+"\t"+layout+"\t"+extra["sigil.claude"]+"\t"+git+"\n", nil)
 	// 停止中のコンテナを起動する前に読むラベル（ro はなし）
 	labels := map[string]string{"sigil.layout": layout, "sigil.project": e.proj}
 	for k, v := range extra {

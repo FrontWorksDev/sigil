@@ -2,6 +2,7 @@ package docker
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
@@ -37,6 +38,8 @@ type Info struct {
 	// ClaudeShared は sigil.claude の値（作成時に渡した神託のパス。なければ空）。
 	// docker ps で一緒に読むのは、入るたびに docker container inspect を増やさないため（22 章）。
 	ClaudeShared string
+	// Git は sigil.git の値（"1" / "0"。このラベルより前に作ったコンテナでは空）。25 章
+	Git string
 }
 
 // Info はコンテナの状態とラベルを返す。
@@ -48,23 +51,26 @@ type Info struct {
 func (c Client) Info(name string) (Info, error) {
 	var out bytes.Buffer
 	args := []string{"ps", "-a", "--filter", "name=" + name,
-		"--format", "{{.Names}}\t{{.State}}\t{{.Label \"" + LayoutLabel + "\"}}\t{{.Label \"" + ClaudeLabel + "\"}}"}
+		"--format", "{{.Names}}\t{{.State}}\t{{.Label \"" + LayoutLabel + "\"}}\t{{.Label \"" + ClaudeLabel + "\"}}\t{{.Label \"" + GitLabel + "\"}}"}
 	if err := c.R.Run("docker", args, runner.Opts{Stdout: &out}); err != nil {
 		return Info{}, fmt.Errorf("docker に接続できません。Docker Desktop が起動しているか確認してください（%w）", err)
 	}
 	for _, line := range strings.Split(out.String(), "\n") {
 		fields := strings.Split(line, "\t")
 		// name フィルタは部分一致なので、名前が完全に一致する行だけを見る。
-		// 神託のパスにタブはない（作成時に checkPrintable で確かめている）ので、列は 4 つ
-		if len(fields) < 3 || len(fields) > 4 || fields[0] != name {
+		// 神託のパスにタブはない（作成時に checkPrintable で確かめている）ので、列は 5 つまで
+		if len(fields) < 3 || len(fields) > 5 || fields[0] != name {
 			continue
 		}
 		info := Info{State: Stopped, Layout: fields[2]}
 		if fields[1] == "running" {
 			info.State = Running
 		}
-		if len(fields) == 4 {
+		if len(fields) >= 4 {
 			info.ClaudeShared = fields[3]
+		}
+		if len(fields) == 5 {
+			info.Git = fields[4]
 		}
 		return info, nil
 	}
@@ -87,6 +93,29 @@ func (c Client) ReadOnlyMounts(name string) ([]project.Mount, error) {
 		return nil, err
 	}
 	return DecodeReadOnly(labels[ReadOnlyLabel])
+}
+
+// HasReadOnlyMount は、コンテナに、dest への読み取り専用のマウントがあるかを返す。
+// sigil.git ラベルより前に作ったコンテナで、.git が読み取り専用でマウントされているかを確かめるために使う（25 章）。
+func (c Client) HasReadOnlyMount(name, dest string) (bool, error) {
+	var out bytes.Buffer
+	args := []string{"container", "inspect", "--format", "{{json .Mounts}}", name}
+	if err := c.R.Run("docker", args, runner.Opts{Stdout: &out}); err != nil {
+		return false, fmt.Errorf("%s のマウントを読めません（%w）", name, err)
+	}
+	var ms []struct {
+		Destination string
+		RW          bool
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &ms); err != nil {
+		return false, fmt.Errorf("%s のマウントを読めません（%w）", name, err)
+	}
+	for _, m := range ms {
+		if m.Destination == dest && !m.RW {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // ImageExists はイメージがあるかを返す。

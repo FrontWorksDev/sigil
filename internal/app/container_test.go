@@ -155,10 +155,15 @@ func TestNoGitWarnsAndContinues(t *testing.T) {
 	if !strings.Contains(e.stderr.String(), "git init / clone") {
 		t.Errorf("stderr = %q", e.stderr.String())
 	}
-	for _, a := range e.runArgs() {
-		if strings.Contains(a, ".git") {
+	args := e.runArgs()
+	for _, a := range args {
+		if strings.Contains(a, ".git") && a != "sigil.git=0" {
 			t.Errorf(".git をマウントしている: %s", a)
 		}
+	}
+	// .git なしで作ったことをラベルに残す（25 章。あとからできた .git を知らせるため）
+	if !slices.Contains(args, "sigil.git=0") {
+		t.Errorf("sigil.git=0 のラベルがない: %v", args)
 	}
 }
 
@@ -177,7 +182,7 @@ func TestSymlinkedGitNotMounted(t *testing.T) {
 		t.Fatal(e.stderr.String())
 	}
 	for _, a := range e.runArgs() {
-		if strings.Contains(a, ".git") || strings.Contains(a, secret) {
+		if (strings.Contains(a, ".git") && a != "sigil.git=0") || strings.Contains(a, secret) {
 			t.Errorf("リンクの .git をマウントしている: %s", a)
 		}
 	}

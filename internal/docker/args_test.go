@@ -85,6 +85,18 @@ func TestRunArgsMounts(t *testing.T) {
 	}
 }
 
+// .git を読み取り専用でマウントしたかを、ラベル sigil.git に残す（25 章）。
+func TestRunArgsGitLabel(t *testing.T) {
+	s := sampleSpec()
+	if labels := flagValues(RunArgs(s), "--label"); !slices.Contains(labels, "sigil.git=1") {
+		t.Errorf("--label = %v", labels)
+	}
+	s.HasGit = false
+	if labels := flagValues(RunArgs(s), "--label"); !slices.Contains(labels, "sigil.git=0") {
+		t.Errorf("--label = %v", labels)
+	}
+}
+
 // gh のキャッシュは非公開のリポジトリのデータを含むので、共有の sigil-cache ではなく、
 // コンテナごとの tmpfs に置く（issue #12）。
 func TestRunArgsGhCacheIsPerContainer(t *testing.T) {

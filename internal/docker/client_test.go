@@ -87,7 +87,7 @@ func TestInspectStates(t *testing.T) {
 func TestInspectArgs(t *testing.T) {
 	f := &fakeRunner{}
 	Client{R: f}.Inspect("c")
-	want := []string{"ps", "-a", "--filter", "name=c", "--format", "{{.Names}}\t{{.State}}\t{{.Label \"sigil.layout\"}}\t{{.Label \"sigil.claude\"}}"}
+	want := []string{"ps", "-a", "--filter", "name=c", "--format", "{{.Names}}\t{{.State}}\t{{.Label \"sigil.layout\"}}\t{{.Label \"sigil.claude\"}}\t{{.Label \"sigil.git\"}}"}
 	if f.calls[0].name != "docker" || !reflect.DeepEqual(f.calls[0].args, want) {
 		t.Errorf("argv = %v", f.calls[0])
 	}
@@ -276,5 +276,47 @@ func TestInfoClaudeShared(t *testing.T) {
 	info, err := Client{R: f}.Info("c")
 	if err != nil || info.State != Running || info.Layout != "4" || info.ClaudeShared != "/x/claude" {
 		t.Errorf("(%+v, %v)", info, err)
+	}
+}
+
+// sigil.git も docker ps で一緒に読む（25 章）。ラベルのない古いコンテナでは空。
+func TestInfoGitLabel(t *testing.T) {
+	cases := map[string]string{
+		"c\trunning\t5\t\t1\n":          "1",
+		"c\trunning\t5\t/x/claude\t0\n": "0",
+		"c\trunning\t5\t\t\n":           "",
+		"c\trunning\t5\t/x/claude\n":    "",
+	}
+	for out, want := range cases {
+		f := &fakeRunner{responses: []response{{stdout: out}}}
+		info, err := Client{R: f}.Info("c")
+		if err != nil || info.State != Running || info.Git != want {
+			t.Errorf("%q → (%+v, %v)", out, info, err)
+		}
+	}
+}
+
+func TestHasReadOnlyMount(t *testing.T) {
+	cases := []struct {
+		out     string
+		want    bool
+		wantErr bool
+	}{
+		{`[{"Type":"bind","Destination":"/workspace/p","RW":true},{"Type":"bind","Destination":"/workspace/p/.git","RW":false}]`, true, false},
+		{`[{"Type":"bind","Destination":"/workspace/p","RW":true}]`, false, false},
+		{`[{"Type":"bind","Destination":"/workspace/p/.git","RW":true}]`, false, false},
+		{`null`, false, false},
+		{``, false, true},
+	}
+	for _, c := range cases {
+		f := &fakeRunner{responses: []response{{stdout: c.out + "\n"}}}
+		got, err := Client{R: f}.HasReadOnlyMount("c", "/workspace/p/.git")
+		if got != c.want || (err != nil) != c.wantErr {
+			t.Errorf("%q → (%v, %v)", c.out, got, err)
+		}
+		want := []string{"container", "inspect", "--format", "{{json .Mounts}}", "c"}
+		if !reflect.DeepEqual(f.calls[0].args, want) {
+			t.Errorf("argv = %v", f.calls[0].args)
+		}
 	}
 }

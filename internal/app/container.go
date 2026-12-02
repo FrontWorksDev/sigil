@@ -21,6 +21,8 @@ func ensureContainer(d Deps, u *ui.UI, client docker.Client, p project.Project, 
 	if err != nil {
 		return false, lore("領域の様子を確かめられません", err)
 	}
+	// 手動の git 操作の危険を知らせる（25 章）。承認の画面や演出より前に出す
+	warnManualGit(d, client, p, home, dd, ci)
 	if ci.State != docker.Missing {
 		// 既存のコンテナには、作成時に渡したものが使われる。設定の読み込みや承認はしない。
 		return false, useExisting(d, u, client, p, ci, home, dd)

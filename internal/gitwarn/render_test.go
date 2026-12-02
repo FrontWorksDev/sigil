@@ -28,7 +28,7 @@ func TestLinesCommitAdvice(t *testing.T) {
 }
 
 func TestLinesNoCommitAdvice(t *testing.T) {
-	for _, k := range []Kind{Include, Submodule, GitDir, WritableGit, Unknown} {
+	for _, k := range []Kind{Include, Submodule, GitDir, WritableGit} {
 		got := Lines("/r", []Finding{{Kind: k, Path: "/r/x", Note: "n"}})
 		if last := got[len(got)-1]; !strings.Contains(last, "sigil commit も対応していません") {
 			t.Errorf("種類 %d: %q", k, last)
@@ -68,5 +68,13 @@ func TestFingerprint(t *testing.T) {
 	b := Lines("/r", []Finding{{Kind: HooksPath, Path: "/r/.evil/_"}})
 	if Fingerprint(a) != Fingerprint(a) || Fingerprint(a) == Fingerprint(b) {
 		t.Error("ハッシュが文に応じて決まらない")
+	}
+}
+
+// 確かめられなかっただけでは、sigil commit を使えないとは案内しない（/code-review の指摘）。
+func TestLinesUnknownKeepsCommitAdvice(t *testing.T) {
+	got := Lines("/r", []Finding{{Kind: HooksPath, Path: "/r/.husky/_"}, {Kind: Unknown, Path: "/r/.git/index", Note: "n"}})
+	if last := got[len(got)-1]; !strings.Contains(last, "コミットは sigil commit で行ってください") {
+		t.Errorf("%q", last)
 	}
 }

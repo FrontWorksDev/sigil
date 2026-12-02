@@ -50,6 +50,11 @@ func (p *cfgParser) next() (byte, bool) {
 	c, ok := p.peek()
 	if ok {
 		p.i++
+		// git と同じく、\r\n は \n として読む（行末の \ による続きが、CRLF のファイルでも効くように）
+		if c == '\r' && p.i < len(p.s) && p.s[p.i] == '\n' {
+			p.i++
+			c = '\n'
+		}
 		if c == '\n' {
 			p.line++
 		}

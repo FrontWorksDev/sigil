@@ -30,6 +30,8 @@ const (
 	Hook
 	// Submodule は、index にサブモジュール（gitlink）がある。
 	Submodule
+	// HooksLink は、.git/hooks そのものが、作業ツリーの中へのリンクになっている。Path はリンクを解いた先。
+	HooksLink
 	// GitDir は、git のフォルダ（gitfile の gitdir: や commondir の先）が作業ツリーの中にある。
 	GitDir
 	// WritableGit は、.git なしで作ったコンテナのあとにできた .git で、コンテナから書ける（app が足す）。
@@ -85,7 +87,10 @@ type inspector struct {
 	gitDir    string
 	commonDir string
 	out       []Finding
-	visited   map[string]bool
+	// visited は、今たどっている include の連なりにあるファイル（循環を止めるため）。
+	// 読み終えたら外す。git は同じファイルが 2 回 include されたら 2 回読み、後の値が前を上書きするので、
+	// 連なりの外で一度読んだファイルも、もう一度読む（読み飛ばすと core.hooksPath の判定がずれる）
+	visited map[string]bool
 	// hooksPath は、展開した順で最後の core.hooksPath の値（hasHooksPath が偽なら未設定）
 	hooksPath    string
 	hasHooksPath bool
@@ -193,6 +198,7 @@ func (in *inspector) readConfig(p string, follow bool, depth int, repo bool) {
 		return
 	}
 	in.visited[key] = true
+	defer delete(in.visited, key)
 	b, exists, err := readRegular(p, follow, maxConfigSize)
 	if !exists {
 		return
@@ -260,6 +266,13 @@ func (in *inspector) checkHooks() {
 		if gitpath.Resolve(dir) != gitpath.Resolve(def) {
 			return
 		}
+	}
+	// .git/hooks そのものが作業ツリーの中へのリンクなら、中のフックはコンテナが書ける。
+	// 今はフックがなくても、のちにコンテナが置けばホストの git が実行するので、フックの有無によらず知らせる
+	// （.git は読み取り専用でも、リンクの先は作業ツリーの中）
+	if in.inWorktree(def) {
+		in.add(HooksLink, gitpath.Resolve(def))
+		return
 	}
 	for _, name := range hookNames {
 		p := filepath.Join(dir, name)

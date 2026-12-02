@@ -20,13 +20,25 @@ import (
 //     前回と違うときだけ出す（入るたびに出ると煩わしいため。利用者の判断）。前回の結果は、コンテナから
 //     見えない state のフォルダに記録する。
 //   - ただし、コンテナから書ける .git（.git なしで作ったコンテナのあとにできたもの）は、作り直すまで
-//     危険が続くので、記録と関係なく毎回出す。
+//     危険が続くので、記録と関係なく毎回出す。このときは .git の中身を信じて読まない（ほかの検出はしない）。
 //   - op run から起動し直された側では出さない（起動し直す前に出しているので、二重にしない）。
 //
 // git は呼ばない（設計書 24 章）。記録に失敗しても止めない（次も出るだけ）。
 func warnManualGit(d Deps, client docker.Client, p project.Project, home string, dd dirs, ci docker.Info) {
 	if _, inner := d.LookupEnv(secret.InnerEnv); inner {
 		return
+	}
+	if ci.State != docker.Missing {
+		if f, ok := writableGit(client, p, ci); ok {
+			// .git をコンテナが書ける（か、確かめられない）ときは、.git の中身を信じて読まない。
+			// 設定の include でホストのファイル（~/.ssh など）を開かされたり、巨大な index で
+			// 毎回待たされたりしないため。作り直す前に中身を確かめるよう、この注意で案内している。
+			// 記録には触れない（作り直したあと、改めて調べて出すため）
+			for _, l := range gitwarn.Lines(p.Root, []gitwarn.Finding{f}) {
+				info(d, "%s", l)
+			}
+			return
+		}
 	}
 	found := gitwarn.Inspect(gitwarn.Env{
 		Root:          p.Root,
@@ -46,11 +58,6 @@ func warnManualGit(d Deps, client docker.Client, p project.Project, home string,
 		if ci.State == docker.Missing || readRecord(record) != fp {
 			shown = found
 			writeRecord(record, fp)
-		}
-	}
-	if ci.State != docker.Missing {
-		if f, ok := writableGit(client, p, ci); ok {
-			shown = append(shown, f)
 		}
 	}
 	for _, l := range gitwarn.Lines(p.Root, shown) {
@@ -83,6 +90,33 @@ func writableGit(client docker.Client, p project.Project, ci docker.Info) (gitwa
 		return gitwarn.Finding{Kind: gitwarn.WritableGit, Path: dotGit}, true
 	}
 	return gitwarn.Finding{}, false
+}
+
+// refuseWritableGit は、sigil commit の前に、.git がコンテナから書けるなら拒否する（25 章）。
+// gitcommit.Inspect は「.git はコンテナから読み取り専用」を前提にしている。書ける .git では、コンテナが
+// .git/config に書いた filter.<x>.clean や core.sshCommand などが、ホストの git（add・push）で動いてしまう。
+// ホストの git を 1 回も呼ばないうちに確かめる。
+//
+// docker がない・コンテナがない・docker に問い合わせられないときは、確かめられないので今までどおり進める
+// （sigil commit はフックのないリポジトリなら docker なしで使えるようにしているため。受け入れるリスクに記した）。
+func refuseWritableGit(d Deps, p project.Project) error {
+	if _, err := d.LookPath("docker"); err != nil {
+		return nil
+	}
+	client := docker.Client{R: d.Runner, Stderr: d.Stderr}
+	ci, err := client.Info(p.ContainerName)
+	if err != nil || ci.State == docker.Missing {
+		return nil
+	}
+	f, ok := writableGit(client, p, ci)
+	if !ok {
+		return nil
+	}
+	if f.Kind == gitwarn.WritableGit {
+		return loref("刻印できません", ".git はこのコンテナの作成後にでき、コンテナから書き換えられます。"+
+			"ホストの git がコンテナの書いた設定で動いてしまうため、中止しました。中身（config・hooks）を確かめてから、sigil stop で作り直してください")
+	}
+	return loref("刻印できません", "コンテナの .git のマウントを確かめられませんでした。もう一度実行してください")
 }
 
 // readRecord は、前回の注意のハッシュを読む。なければ空。

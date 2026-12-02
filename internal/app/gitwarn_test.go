@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/FrontWorksDev/sigil/internal/gitcommit"
 )
 
 // 設計書 25 章: 手動の git 操作の危険を知らせる。
@@ -198,5 +200,76 @@ func TestGitWarnEscapesPath(t *testing.T) {
 	}
 	if strings.Contains(out, "\nsigil: 偽") || strings.Contains(out, "\x1b") {
 		t.Errorf("stderr = %q", out)
+	}
+}
+
+// .git をコンテナが書ける（か確かめられない）ときは、.git の中身を読まず、ほかの注意も出さない（/code-review の指摘）。
+func TestGitWarnWritableGitSkipsInspect(t *testing.T) {
+	e := newEnv(t)
+	e.setHooksPath(".husky/_")
+	e.containerWithLabels("running", curLayout, map[string]string{"sigil.git": "0"})
+	out := e.runFresh(t)
+	if !strings.Contains(out, "コンテナから書き換えられます") || strings.Contains(out, "core.hooksPath") {
+		t.Errorf("stderr = %s", out)
+	}
+}
+
+// sigil commit は、コンテナが書ける .git なら、ホストの git を呼ぶ前に拒否する（25 章、/code-review の指摘）。
+func TestCommitRefusesWritableGit(t *testing.T) {
+	cases := []struct {
+		name   string
+		labels map[string]string
+		mounts string
+		err    error
+		want   string
+	}{
+		{"ラベルが 0", map[string]string{"sigil.git": "0"}, "", nil, "コンテナから書き換えられます"},
+		{"古いコンテナで読み取り専用のマウントがない", map[string]string{"sigil.git": ""}, `[{"Destination":"/workspace/proj","RW":true}]`, nil, "コンテナから書き換えられます"},
+		{"古いコンテナでマウントを読めない", map[string]string{"sigil.git": ""}, "", errors.New("daemon error"), "マウントを確かめられませんでした"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newCommitEnv(t)
+			c.write("b.txt", "new\n")
+			c.write(gitcommit.MessageFile, "feat: add b\n")
+			before := c.head()
+			c.containerWithLabels("running", curLayout, tc.labels)
+			c.runner.on("docker container inspect --format {{json .Mounts}}", tc.mounts+"\n", tc.err)
+			c.cmd.calls = nil
+			c.tty = "y\n"
+			if code := c.run("commit"); code != 1 {
+				t.Fatalf("code = %d, stderr = %s", code, c.stderr.String())
+			}
+			if !strings.Contains(c.stderr.String(), tc.want) {
+				t.Errorf("stderr = %s", c.stderr.String())
+			}
+			if c.head() != before {
+				t.Error("コミットした")
+			}
+			if n := len(c.cmd.find("git", "")); n != 0 {
+				t.Errorf("拒否の前に git を %d 回呼んだ", n)
+			}
+		})
+	}
+}
+
+// 読み取り専用でマウントしたコンテナ、コンテナがないとき、docker がないときは、今までどおりコミットできる。
+func TestCommitAllowsReadOnlyGit(t *testing.T) {
+	cases := map[string]func(c *commitEnv){
+		"ラベルが 1":     func(c *commitEnv) { c.containerWithLabels("running", curLayout, map[string]string{"sigil.git": "1"}) },
+		"コンテナがない":    func(c *commitEnv) {},
+		"docker がない": func(c *commitEnv) { c.dockerErr = errors.New("not found") },
+	}
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			c := newCommitEnv(t)
+			c.write("b.txt", "new\n")
+			c.write(gitcommit.MessageFile, "feat: add b\n")
+			setup(c)
+			c.tty = "y\n"
+			if code := c.run("commit"); code != 0 {
+				t.Fatalf("code = %d, stderr = %s", code, c.stderr.String())
+			}
+		})
 	}
 }

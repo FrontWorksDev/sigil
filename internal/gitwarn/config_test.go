@@ -97,3 +97,29 @@ func TestParseConfigMatchesGit(t *testing.T) {
 		t.Errorf("git と違う:\n got  %+v\n git  %+v", got, want)
 	}
 }
+
+// CRLF のファイルでも、行末の \ による続きを git と同じく読む（/code-review の指摘）。
+func TestParseConfigCRLF(t *testing.T) {
+	git := needGit(t)
+	in := "[alias]\r\n\tx = !foo \\\r\n  bar\r\n[core]\r\n\thooksPath = \"a b\"\r\n"
+	got, err := parseConfig([]byte(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(f, []byte(in), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(git, "config", "--file", f, "--list", "-z").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []cfgEntry
+	for _, tok := range strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00") {
+		k, v, has := strings.Cut(tok, "\n")
+		want = append(want, cfgEntry{Name: k, Value: v, HasValue: has})
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("git と違う:\n got  %+v\n git  %+v", got, want)
+	}
+}

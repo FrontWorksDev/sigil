@@ -355,6 +355,7 @@ sigil commit -- src docs/a.md # 指定したものだけ（今いるフォルダ
 - 入れ子のリポジトリ（gitlink）の追加・変更がある。
 - LFS を使っている。
 - フックの場所がプロジェクトの外にある（全体設定の `core.hooksPath` など）。
+- `.git` がコンテナから書ける（`.git` がない状態でコンテナを作り、あとから `.git` ができた）。コンテナが書いた `.git/config` で、ホストの git がコードを実行してしまうため。中身を確かめてから `sigil stop` で作り直してください。
 - 別の worktree（`git worktree add`）や、`--separate-git-dir` のリポジトリ。`.git` がプロジェクト直下の本物のフォルダである必要があります。
 - コミットするものがない、メッセージが空、`.sigil-commit` がシンボリックリンクまたは 64KiB を超える。
 
@@ -372,6 +373,7 @@ sigil:   コミットは sigil commit で行ってください（フックはコ
 |---|---|
 | 作業ツリーの中を指す `core.hooksPath`（husky の `.husky/_` など） | 手動の `git commit` / `git push` で、コンテナが仕込んだフックが動く |
 | `.git/hooks/` の実行できるフック（`.sample` 以外） | 中から作業ツリーのファイル（`node_modules`、`.pre-commit-config.yaml` など）を使う形が多い |
+| 作業ツリーの中へのリンクになっている `.git/hooks` | フックがまだなくても、のちにコンテナが置いたフックが動く |
 | 作業ツリーの中を指す `include.path` / `includeIf.*.path` | コンテナが git の設定（`core.fsmonitor` など）を書き換えられる |
 | サブモジュール | `git status` / `git add` が、サブモジュールの中の（コンテナが書き換えられる）設定を読む |
 | `.git` なしで作ったコンテナのあとにできた `.git` | `.git` そのものをコンテナが書き換えられる。中身（`config`・`hooks`）を確かめてから、`sigil stop` で作り直してください（この注意だけは毎回出ます） |

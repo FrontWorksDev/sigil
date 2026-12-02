@@ -34,6 +34,8 @@ func Lines(root string, fs []Finding) []string {
 		case Include:
 			s = "作業ツリーの中のファイル（" + p + "）が git の設定として読み込まれます"
 			commitOK = false
+		case HooksLink:
+			s = ".git/hooks が作業ツリーの中（" + p + "）へのリンクです。そこに置かれたフックがホストの git で実行されます"
 		case Hook:
 			s = p + " がホストの git で実行されます（作業ツリーのファイルを使うことが多い）"
 		case Submodule:
@@ -51,8 +53,9 @@ func Lines(root string, fs []Finding) []string {
 			s = ".git はこのコンテナの作成後にでき、コンテナから書き換えられます。中身（config・hooks）を確かめてから、sigil stop で作り直してください"
 			commitOK = false
 		case Unknown:
+			// 確かめられなかっただけで、sigil commit が使えないとは限らない。案内は変えない
+			// （「sigil commit も対応していません」と出すと、手動のコミットに流れかねないため）
 			s = p + " を確かめられませんでした（" + clip(ui.EscapeLine(f.Note)) + "）"
-			commitOK = false
 		default:
 			continue
 		}

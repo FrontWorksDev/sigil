@@ -322,3 +322,40 @@ func TestInspectXDG(t *testing.T) {
 	e.XDGConfigHome = xdg
 	expect(t, Inspect(e), Finding{Kind: HooksPath, Path: filepath.Join(f.root, ".y")})
 }
+
+// .git/hooks そのものが作業ツリーへのリンクなら、フックがまだなくても知らせる（/code-review の指摘）。
+func TestInspectHooksDirLink(t *testing.T) {
+	f := newFixture(t)
+	hooks := filepath.Join(f.root, ".git", "hooks")
+	if err := os.RemoveAll(hooks); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(f.root, "scripts", "hooks")
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../scripts/hooks", hooks); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, f.inspect(t), Finding{Kind: HooksLink, Path: target})
+}
+
+// git は同じファイルが 2 回 include されたら 2 回読み、後の値が勝つ。sigil も同じ答えにする（/code-review の指摘）。
+func TestInspectReincludeOverrides(t *testing.T) {
+	f := newFixture(t)
+	inc := filepath.Join(f.home, "hooks.inc")
+	writeFile(t, inc, "[core]\n\thooksPath = .githooks\n", 0o644)
+	writeFile(t, filepath.Join(f.home, ".gitconfig"), "[include]\n\tpath = ~/hooks.inc\n", 0o644)
+	cfg := filepath.Join(f.root, ".git", "config")
+	b, err := os.ReadFile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, cfg, string(b)+"[core]\n\thooksPath = ~/safe-hooks\n[include]\n\tpath = ~/hooks.inc\n", 0o644)
+	want := filepath.Join(f.root, ".githooks")
+	expect(t, f.inspect(t), Finding{Kind: HooksPath, Path: want})
+	// 本物の git の答えとも一致する
+	if got := gitAbs(f.root, strings.TrimSpace(runGitEnv(t, f.root, []string{"HOME=" + f.home, "GIT_CONFIG_GLOBAL=" + filepath.Join(f.home, ".gitconfig")}, "rev-parse", "--git-path", "hooks"))); got != want {
+		t.Errorf("git の答え %q", got)
+	}
+}

@@ -273,3 +273,23 @@ func TestCommitAllowsReadOnlyGit(t *testing.T) {
 		})
 	}
 }
+
+// 記録を書けない・消せないときも止めない（消せないときは知らせる）。
+func TestGitWarnRecordFailureDoesNotStop(t *testing.T) {
+	e := newEnv(t)
+	// state のフォルダを普通のファイルにして、記録のフォルダを作れなくする
+	state := filepath.Join(e.home, ".local", "state", "sigil")
+	mustMkdir(t, filepath.Dir(state))
+	if err := os.WriteFile(state, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.setHooksPath(".husky/_")
+	if out := e.runFresh(t); !strings.Contains(out, gitWarnHead) {
+		t.Errorf("stderr = %s", out)
+	}
+	e.setHooksPath("/dev/null")
+	e.container("running", curLayout)
+	if out := e.runFresh(t); !strings.Contains(out, "前回の git の注意の記録を消せませんでした") {
+		t.Errorf("stderr = %s", out)
+	}
+}

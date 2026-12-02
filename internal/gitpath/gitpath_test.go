@@ -104,3 +104,10 @@ func TestResolve(t *testing.T) {
 		t.Errorf("Resolve = %q、期待は %q", got, want)
 	}
 }
+
+// 相対パスと絶対パスは比べられないので、中ではないとみなす。
+func TestWithinRelErr(t *testing.T) {
+	if Within("/a", "b") {
+		t.Error("相対パスを中とみなした")
+	}
+}

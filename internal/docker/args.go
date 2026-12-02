@@ -26,6 +26,9 @@ const (
 	// 解決したホスト側のパスを残すラベル。なければ空。停止中のコンテナを起動する前に、
 	// 作成時から差し替えられていないかを確かめる（22 章）。
 	ClaudeLabel = "sigil.claude"
+	// GitLabel は、作成時に <ProjectRoot>/.git を読み取り専用でマウントしたか（"1" / "0"）を残すラベル（25 章）。
+	// .git なしで作ったコンテナでは、あとからできた .git をコンテナが書けるので、入るときに知らせるために使う。
+	GitLabel = "sigil.git"
 
 	containerHome = "/home/dev"
 )
@@ -78,6 +81,14 @@ func DecodeReadOnly(v string) ([]project.Mount, error) {
 	return ms, nil
 }
 
+// gitLabelValue は GitLabel の値。
+func gitLabelValue(hasGit bool) string {
+	if hasGit {
+		return "1"
+	}
+	return "0"
+}
+
 // RunArgs は docker run の引数を返す。
 //
 // ホーム、~/.ssh、~/.aws、Docker ソケットは絶対にマウントしない。
@@ -94,6 +105,8 @@ func RunArgs(s RunSpec) []string {
 		"--label", ReadOnlyLabel + "=" + EncodeReadOnly(s.ReadOnly),
 		// 神託がなくても空で必ず付ける（sigil.ro と同じく、イメージのラベルを受け継がないように）
 		"--label", ClaudeLabel + "=" + s.ClaudeShared,
+		// .git がなくても "0" で必ず付ける（イメージのラベルを受け継がないように）
+		"--label", GitLabel + "=" + gitLabelValue(s.HasGit),
 		// 権限を最小にし、setuid などで権限を取り戻させない
 		"--cap-drop=ALL",
 		"--security-opt=no-new-privileges",

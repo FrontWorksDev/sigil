@@ -46,7 +46,8 @@ func TestCommitHappyPath(t *testing.T) {
 	if strings.Contains(se, "外界へ解き放つ（push する）") {
 		t.Error("upstream がないのに push を聞いた")
 	}
-	if len(c.dockerExecs()) != 0 || len(c.runner.find("docker")) != 0 {
+	// docker は、.git をコンテナが書けないかを確かめる docker ps だけ（25 章）。フックは実行しない
+	if len(c.dockerExecs()) != 0 || len(c.runner.find("docker")) != len(c.runner.find("docker ps")) {
 		t.Error("フックがないのに docker を呼んだ")
 	}
 	if len(c.pages) != 0 {

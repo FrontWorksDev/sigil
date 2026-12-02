@@ -7,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 
+	"github.com/FrontWorksDev/sigil/internal/gitpath"
 	"github.com/FrontWorksDev/sigil/internal/runner"
 	"github.com/FrontWorksDev/sigil/internal/ui"
 )
@@ -49,7 +50,7 @@ func FindHooks(r Repo) (Hooks, error) {
 			h.Present[n] = true
 		}
 	}
-	if len(h.Present) > 0 && !lexWithin(r.Root, r.HooksDir) {
+	if len(h.Present) > 0 && !gitpath.Within(r.Root, r.HooksDir) {
 		// フックの場所は .git/config（利用者の設定）から来るが、制御文字で画面を操作されないよう Escape する。
 		return h, refuse(fmt.Sprintf("フックがプロジェクトの外（%s）にあり、領域から実行できません。手動でコミットしてください", ui.EscapeLine(r.HooksDir)))
 	}
@@ -109,7 +110,7 @@ esac
 // FindHooks が先に拒否しているはずなので、プログラムの誤りとしてエラーを返す。
 func HookExecArgs(container, containerRoot, hostRoot, hooksDir, name string, extra []string) ([]string, error) {
 	rel, err := filepath.Rel(hostRoot, filepath.Join(hooksDir, name))
-	if err != nil || !lexWithin(hostRoot, hooksDir) {
+	if err != nil || !gitpath.Within(hostRoot, hooksDir) {
 		return nil, fmt.Errorf("フックの場所 %s がプロジェクトの外にあります", hooksDir)
 	}
 	mode := "msg"

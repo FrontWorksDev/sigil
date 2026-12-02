@@ -74,6 +74,10 @@ func commitCmd(d Deps, u *ui.UI, p project.Project, cwd string, args []string) e
 	if !d.IsTerminal() {
 		return loref("刻印できません", "端末から実行してください（確認の画面を出して、答えを聞くため）")
 	}
+	// コンテナから書ける .git なら、ホストの git を呼ぶ前に拒否する（25 章）
+	if err := refuseWritableGit(d, p); err != nil {
+		return err
+	}
 	g := gitcommit.Git{R: d.Runner, Root: p.Root}
 	// 2. 拒否する条件（作業ツリーの中から読まれる設定、.git の形、進行中の操作、LFS、フックの場所）
 	r, err := gitcommit.Inspect(g)

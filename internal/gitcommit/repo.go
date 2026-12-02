@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/FrontWorksDev/sigil/internal/gitpath"
 	"github.com/FrontWorksDev/sigil/internal/ui"
 )
 
@@ -56,7 +57,7 @@ func Inspect(g Git) (Repo, error) {
 	// 取り除くのは git が付ける改行だけ（末尾が空白のフォルダを丸めない）。
 	// project.Resolve は .git の場所で Root を決める（git を呼ばない）ので、core.worktree などで
 	// git の答えがずれていれば、ここで止まる
-	if resolve(strings.TrimSuffix(top, "\n")) != resolve(root) {
+	if gitpath.Resolve(strings.TrimSuffix(top, "\n")) != gitpath.Resolve(root) {
 		return r, fmt.Errorf("プロジェクトのフォルダ（%s）が git の最上位ではありません", ui.EscapeLine(root))
 	}
 
@@ -76,14 +77,14 @@ func Inspect(g Git) (Repo, error) {
 	if err != nil {
 		return r, err
 	}
-	r.CommonDir = absFrom(root, strings.TrimSpace(cd))
+	r.CommonDir = gitpath.AbsFrom(root, strings.TrimSpace(cd))
 
 	// .git が作業ツリーの直下の本物のフォルダであること。gitfile（.git がファイル）や
 	// リンクだと、設定の置き場が作業ツリーの中になり、「.git の中の設定は安全」という前提が崩れる。
 	// 別の場所の .git や、リンクされた worktree も同じ理由で対象外にする。
 	dotGit := filepath.Join(root, ".git")
 	fi, err := os.Lstat(dotGit)
-	if err != nil || !fi.IsDir() || resolve(r.GitDir) != resolve(dotGit) || resolve(r.CommonDir) != resolve(dotGit) {
+	if err != nil || !fi.IsDir() || gitpath.Resolve(r.GitDir) != gitpath.Resolve(dotGit) || gitpath.Resolve(r.CommonDir) != gitpath.Resolve(dotGit) {
 		return r, refuse("このリポジトリの形（リンクされた worktree、.git がファイルやリンク、別の場所の .git）には対応していません。手動でコミットしてください")
 	}
 
@@ -97,10 +98,10 @@ func Inspect(g Git) (Repo, error) {
 		return r, err
 	}
 	entries := parseConfig(cfg)
+	// ~/ の解決に使う。分からなければ ~/ のまま（相対パスとして扱われ、作業ツリーの中とみなされる側に倒れる）
+	home, _ := os.UserHomeDir()
 	// 見かけのパスと実体のパスの、どちらかが作業ツリーの中（.git の外）なら危険とみなす。
-	bad := func(p string) bool {
-		return inWorktree(root, dotGit, filepath.Clean(p)) || inWorktree(resolve(root), resolve(dotGit), resolve(p))
-	}
+	bad := func(p string) bool { return gitpath.InWorktree(root, dotGit, p) }
 	refuseCfg := func(p string) *Refusal {
 		return refuse("作業ツリーの中のファイル（" + ui.EscapeLine(relOr(root, p)) +
 			"）が git の設定として読み込まれます。コンテナが設定を書き換えると、ホストでコードを実行できてしまうため、中止しました。手動でコミットしてください")
@@ -109,22 +110,13 @@ func Inspect(g Git) (Repo, error) {
 		if !strings.HasPrefix(e.origin, "file:") {
 			continue
 		}
-		origin := absFrom(root, strings.TrimPrefix(e.origin, "file:"))
+		origin := gitpath.AbsFrom(root, strings.TrimPrefix(e.origin, "file:"))
 		if bad(origin) {
 			return r, refuseCfg(origin)
 		}
 		// include / includeIf のパスは、ファイルがなくても、のちに作られると読み込まれる。
 		if e.key == "include.path" || (strings.HasPrefix(e.key, "includeif.") && strings.HasSuffix(e.key, ".path")) {
-			v := e.value
-			if strings.HasPrefix(v, "~/") {
-				if home, err := os.UserHomeDir(); err == nil {
-					v = filepath.Join(home, v[2:])
-				}
-			}
-			if !filepath.IsAbs(v) {
-				v = filepath.Join(filepath.Dir(origin), v)
-			}
-			if p := filepath.Clean(v); bad(p) {
+			if p := gitpath.IncludePath(home, origin, e.value); bad(p) {
 				return r, refuseCfg(p)
 			}
 		}
@@ -136,13 +128,7 @@ func Inspect(g Git) (Repo, error) {
 	r.HooksDir = filepath.Join(r.CommonDir, "hooks")
 	for _, e := range entries {
 		if e.key == "core.hookspath" && strings.HasPrefix(e.origin, "file:") {
-			v := e.value
-			if strings.HasPrefix(v, "~/") {
-				if home, err := os.UserHomeDir(); err == nil {
-					v = filepath.Join(home, v[2:])
-				}
-			}
-			r.HooksDir = absFrom(root, v)
+			r.HooksDir = gitpath.HooksDir(home, root, e.value)
 		}
 	}
 
@@ -197,19 +183,6 @@ func lfsRefusal() *Refusal {
 	return refuse("LFS のリポジトリには対応していません。手動でコミット・push してください")
 }
 
-// inWorktree は p が root の中で、かつ dotGit の外かを返す（見た目のパスだけで比べる）。
-func inWorktree(root, dotGit, p string) bool {
-	return lexWithin(root, p) && !lexWithin(dotGit, p)
-}
-
-func lexWithin(dir, p string) bool {
-	rel, err := filepath.Rel(dir, p)
-	if err != nil {
-		return false
-	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-}
-
 type configEntry struct {
 	origin, key, value string
 }
@@ -224,31 +197,6 @@ func parseConfig(s string) []configEntry {
 		out = append(out, configEntry{origin: toks[i], key: strings.ToLower(k), value: v})
 	}
 	return out
-}
-
-func absFrom(base, p string) string {
-	if !filepath.IsAbs(p) {
-		p = filepath.Join(base, p)
-	}
-	return filepath.Clean(p)
-}
-
-// resolve はリンクを解いた実体のパスを返す（macOS の /var → /private/var など）。
-// 存在しないパスは、存在する一番深い親を解いて、残りをつなぐ。
-func resolve(p string) string {
-	p = filepath.Clean(p)
-	rest := ""
-	for q := p; ; {
-		if e, err := filepath.EvalSymlinks(q); err == nil {
-			return filepath.Join(e, rest)
-		}
-		parent := filepath.Dir(q)
-		if parent == q {
-			return p
-		}
-		rest = filepath.Join(filepath.Base(q), rest)
-		q = parent
-	}
 }
 
 func relOr(root, p string) string {

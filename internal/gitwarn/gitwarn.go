@@ -59,6 +59,11 @@ type Env struct {
 // maxIncludeDepth は、include をたどる深さの上限（git の MAX_INCLUDE_DEPTH と同じ）。
 const maxIncludeDepth = 10
 
+// maxConfigReads は、1 回の Inspect で読む設定ファイルの数の上限。git と同じく、連なりの外では
+// 同じファイルをもう一度読むので、同じファイルを何度も include する形では、読む回数が深さに対して
+// 指数的に増える。全体の量に上限を付ける（コミット後のセキュリティレビューの指摘）。
+const maxConfigReads = 100
+
 // maxSmallFile は、gitfile と commondir のファイルとして読む大きさの上限。
 const maxSmallFile = 64 << 10
 
@@ -91,6 +96,9 @@ type inspector struct {
 	// 読み終えたら外す。git は同じファイルが 2 回 include されたら 2 回読み、後の値が前を上書きするので、
 	// 連なりの外で一度読んだファイルも、もう一度読む（読み飛ばすと core.hooksPath の判定がずれる）
 	visited map[string]bool
+	// reads は読んだ設定ファイルの数、overRead は上限を超えたことを知らせたか
+	reads    int
+	overRead bool
 	// hooksPath は、展開した順で最後の core.hooksPath の値（hasHooksPath が偽なら未設定）
 	hooksPath    string
 	hasHooksPath bool
@@ -100,7 +108,14 @@ type inspector struct {
 func (in *inspector) add(k Kind, p string) { in.out = append(in.out, Finding{Kind: k, Path: p}) }
 
 func (in *inspector) unknown(p, note string) {
-	in.out = append(in.out, Finding{Kind: Unknown, Path: p, Note: note})
+	// 同じファイルを何度も読む形では、同じ注意が繰り返し出るので、1 つにまとめる
+	f := Finding{Kind: Unknown, Path: p, Note: note}
+	for _, o := range in.out {
+		if o == f {
+			return
+		}
+	}
+	in.out = append(in.out, f)
 }
 
 // inWorktree は、p が作業ツリーの中（.git の外）か。見かけとリンクを解いたパスの両方で見る。
@@ -197,6 +212,14 @@ func (in *inspector) readConfig(p string, follow bool, depth int, repo bool) {
 	if in.visited[key] {
 		return
 	}
+	if in.reads >= maxConfigReads {
+		if !in.overRead {
+			in.overRead = true
+			in.unknown(p, "include が多すぎます")
+		}
+		return
+	}
+	in.reads++
 	in.visited[key] = true
 	defer delete(in.visited, key)
 	b, exists, err := readRegular(p, follow, maxConfigSize)

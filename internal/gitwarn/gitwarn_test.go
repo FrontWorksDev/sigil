@@ -359,3 +359,34 @@ func TestInspectReincludeOverrides(t *testing.T) {
 		t.Errorf("git の答え %q", got)
 	}
 }
+
+// 同じファイルを何度も include する形でも、読む量に上限がある（コミット後のセキュリティレビューの指摘）。
+func TestInspectIncludeFanoutBounded(t *testing.T) {
+	f := newFixture(t)
+	// c0 → c1 を 2 回、c1 → c2 を 2 回、… と組むと、上限がなければ 2^10 回読む
+	for i := range 11 {
+		body := ""
+		if i < 10 {
+			next := filepath.Join(f.home, "c"+string(rune('a'+i+1)))
+			body = "[include]\n\tpath = " + next + "\n\tpath = " + next + "\n"
+		}
+		writeFile(t, filepath.Join(f.home, "c"+string(rune('a'+i))), body, 0o644)
+	}
+	f.git(t, "config", "include.path", filepath.Join(f.home, "ca"))
+	in := &inspector{env: f.env(), dotGit: filepath.Join(f.root, ".git"), visited: map[string]bool{}}
+	in.run()
+	if in.reads > maxConfigReads {
+		t.Errorf("%d 個読んだ", in.reads)
+	}
+	// 深さの上限と、読む数の上限の注意が、それぞれ 1 つずつ出る
+	notes := map[string]bool{}
+	for _, x := range in.out {
+		if x.Kind != Unknown {
+			t.Errorf("%+v", x)
+		}
+		notes[x.Note] = true
+	}
+	if len(in.out) != 2 || !notes["include が多すぎます"] || !notes["include が深すぎます"] {
+		t.Errorf("%+v", in.out)
+	}
+}

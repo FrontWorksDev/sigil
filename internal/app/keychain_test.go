@@ -331,9 +331,9 @@ func TestSummonStageNote(t *testing.T) {
 	}
 }
 
-// ---- 全体の secrets.env に負けた名前（最終レビュー） ----
+// ---- 全体の secrets.env の op:// の名前（#25 の最終レビュー、issue #27） ----
 
-const overriddenNote = "注意: X は全体の secrets.env が優先されますが、その値を読み込めなかったので渡しません"
+const overriddenNote = "注意: X は全体の secrets.env から読み込むはずでしたが、読み込めなかったので渡しません"
 
 // overriddenEnv は、プロジェクトの .env に X=keychain://svc、全体の secrets.env に globalLine を書いた環境を返す。
 // ホストのシェルにも X がある（それが代わりに渡らないことを確かめるため）。
@@ -382,19 +382,20 @@ func (e *testEnv) assertXNotPassed() {
 	}
 }
 
-func TestOverriddenRawGlobalNotLoaded(t *testing.T) {
-	// 全体が生の値で op:// を含まないと、op run は secrets.env を読まない。ホストの X を代わりに渡さない
-	e := overriddenEnv(t, "X=raw\n")
-	e.opPath = "/opt/bin/op" // op があっても、読み込むものがないので op run はしない
-	if code := e.run(); code != 0 {
-		t.Fatal(e.stderr.String())
+func TestGlobalRawValueStops(t *testing.T) {
+	// 全体の secrets.env の生の値は、op run を経由するかで渡るものが変わるのでエラーにする（issue #27）。
+	// 値はエラーに出さず、コンテナも作らない
+	e := overriddenEnv(t, "X=raw-secret-value\n")
+	if code := e.run(); code != 1 {
+		t.Fatalf("code = %d, %s", code, e.stderr.String())
 	}
-	for _, x := range e.execs {
-		if x.argv0 == "/opt/bin/op" {
-			t.Fatalf("op run に置き換えた: %v", x.argv)
-		}
+	out := e.stderr.String()
+	if !strings.Contains(out, "secrets.env:1: X の値が参照ではありません") || strings.Contains(out, "raw-secret-value") {
+		t.Errorf("stderr = %q", out)
 	}
-	e.assertXNotPassed()
+	if len(e.runner.find("docker run")) != 0 || len(e.execs) != 0 || len(e.sec.calls) != 0 {
+		t.Errorf("止まっていない: calls=%v execs=%v", e.runner.calls, e.execs)
+	}
 }
 
 func TestOverriddenOpGlobalWithoutOp(t *testing.T) {
@@ -406,24 +407,38 @@ func TestOverriddenOpGlobalWithoutOp(t *testing.T) {
 	e.assertXNotPassed()
 }
 
-func TestOverriddenRawGlobalInnerNoOpInSecrets(t *testing.T) {
-	// inner でも、secrets.env を op run に渡していなければ（op:// がなければ）、X はシェルの値
-	e := overriddenEnv(t, "X=raw\n")
-	e.write(".sigil", "env X\nenv A\n")
-	e.write(".env", "X=keychain://svc\nA=op://v/a/f\n")
-	e = innerAfterApproval(t, e)
-	e.vars["A"] = "from-op"
+func TestGlobalOnlyOpWithoutOp(t *testing.T) {
+	// 全体の secrets.env にだけある op:// の名前も、op がなく読み込めなければ、ホストの X を代わりに渡さない（issue #27）
+	e := newEnv(t)
+	e.globalConfig("env X\n")
+	e.write(filepath.Join(e.home, ".config", "sigil", "secrets.env"), "X=op://v/i/f\n")
+	e.vars["X"] = "host"
 	if code := e.run(); code != 0 {
 		t.Fatal(e.stderr.String())
 	}
 	e.assertXNotPassed()
 }
 
+func TestNameNotInSecretsUsesHost(t *testing.T) {
+	// secrets.env にない名前は、今までどおりホストの値で判断する（全体の op:// の名前だけを絞る）
+	e := newEnv(t)
+	e.globalConfig("env Y\n")
+	e.write(filepath.Join(e.home, ".config", "sigil", "secrets.env"), "# メモ\n")
+	e.vars["Y"] = "host"
+	e.vars["SIGIL_INNER"] = "1"
+	if code := e.run(); code != 0 {
+		t.Fatal(e.stderr.String())
+	}
+	if c := e.runCall(); !slices.Contains(c.args, "Y") {
+		t.Errorf("secrets.env にない名前を渡していない: %v", c.args)
+	}
+}
+
 func TestOverriddenGlobalLoadedInInner(t *testing.T) {
 	// secrets.env に op:// があり、op run に渡した inner では、全体の値が環境に入っているので渡す
-	e := overriddenEnv(t, "X=raw\nY=op://v/y/f\n")
+	e := overriddenEnv(t, "X=op://v/x/f\n")
 	e = innerAfterApproval(t, e)
-	e.vars["X"] = "raw"
+	e.vars["X"] = "from-op"
 	if code := e.run(); code != 0 {
 		t.Fatal(e.stderr.String())
 	}

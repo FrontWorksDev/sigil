@@ -60,7 +60,7 @@ type settings struct {
 	warnings []string
 
 	secrets       []byte         // 全体の secrets.env（なければ nil）
-	globalEntries []secret.Entry // secrets.env の全行（生の値の行も、名前だけを持つ）
+	globalEntries []secret.Entry // secrets.env の全行（参照だけ。生の値の行はエラーにしている）
 	secretsPth    string
 
 	// mounts は、.sigil の ro を確かめて解決したもの（20 章）。承認のハッシュと docker run の両方に使う。
@@ -150,8 +150,9 @@ func loadSettings(p project.Project, home string, dd dirs) (settings, error) {
 		s.approvalEnv = secret.RenderEnv(s.projEntries)
 	}
 	if s.secrets != nil {
-		// 全体の secrets.env はホストのファイルだが、制御用の名前は同じ理由で拒否する
-		if s.globalEntries, err = secret.ParseEnv(s.secretsPth, s.secrets); err != nil {
+		// 全体の secrets.env はホストのファイルだが、制御用の名前は同じ理由で拒否する。
+		// 生の値の行もエラーにする（issue #27。ParseSecrets）
+		if s.globalEntries, err = secret.ParseSecrets(s.secretsPth, s.secrets); err != nil {
 			return s, err
 		}
 		for _, e := range s.globalEntries {

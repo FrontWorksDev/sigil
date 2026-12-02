@@ -926,7 +926,7 @@ func TestApproveIgnoresGlobalSecretsChange(t *testing.T) {
 		t.Fatal(e.stderr.String())
 	}
 	// 同じ名前を全体で上書きしても（優先順位が変わっても）、聞き直さない
-	e.write(filepath.Join(e.home, ".config", "sigil", "secrets.env"), "FOO=raw\nOTHER=keychain://x\n")
+	e.write(filepath.Join(e.home, ".config", "sigil", "secrets.env"), "FOO=op://v/g/f\nOTHER=keychain://x\n")
 	e2 := newEnvSharing(t, e)
 	if code := e2.run(); code != 0 || e2.ttyOpened != 0 {
 		t.Errorf("secrets.env を変えただけで聞き直した: code=%d opened=%d %s", code, e2.ttyOpened, e2.stderr.String())

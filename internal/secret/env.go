@@ -56,6 +56,20 @@ func ValidService(s string) bool {
 // 確かめるために、キー名を読む必要がある。値は参照のときだけ返し、
 // それ以外の値（直接書かれた秘密かもしれない）は返さず、エラーにも出さない。
 func ParseEnv(path string, data []byte) ([]Entry, error) {
+	return parseEnv(path, data, false)
+}
+
+// ParseSecrets は全体の secrets.env を読む。ParseEnv と同じ規則に加えて、参照ではない値（生の値）の行を
+// エラーにする（issue #27）。
+//
+// 生の値が sigil の環境に入るのは、op run に secrets.env を渡したとき（op:// があり、op がある端末）だけで、
+// それ以外の端末では、代わりにホストのシェルの同じ名前の値が渡ってしまう。同じファイルで端末ごとに
+// 渡るものが変わらないよう、書けるのは参照だけにする。エラーには名前と行番号だけを出し、値は出さない。
+func ParseSecrets(path string, data []byte) ([]Entry, error) {
+	return parseEnv(path, data, true)
+}
+
+func parseEnv(path string, data []byte, refsOnly bool) ([]Entry, error) {
 	var out []Entry
 	// エディタによっては先頭に UTF-8 の BOM が付くので取り除く
 	text := strings.TrimPrefix(string(data), "\ufeff")
@@ -86,6 +100,10 @@ func ParseEnv(path string, data []byte) ([]Entry, error) {
 				return nil, fmt.Errorf("%s:%d: %s のキーチェーンの参照に使えない文字があります", path, i+1, key)
 			}
 			e.Ref, e.Scheme = val, Keychain
+		default:
+			if refsOnly {
+				return nil, fmt.Errorf("%s:%d: %s の値が参照ではありません。op:// か keychain:// の参照だけを書けます（値は 1Password かキーチェーンに置いてください）", path, i+1, key)
+			}
 		}
 		out = append(out, e)
 	}

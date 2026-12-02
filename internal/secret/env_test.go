@@ -169,3 +169,45 @@ func TestParseEnvErrorsDoNotLeakValues(t *testing.T) {
 		}
 	}
 }
+
+func TestParseSecrets(t *testing.T) {
+	in := "# op://comment\nA=op://v/i/f\nexport B=\"keychain://k\"\n"
+	got, err := ParseSecrets("/c/secrets.env", []byte(in))
+	want := []Entry{
+		{Name: "A", Ref: "op://v/i/f", Scheme: Op},
+		{Name: "B", Ref: "keychain://k", Scheme: Keychain},
+	}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("ParseSecrets = %v, %v", got, err)
+	}
+}
+
+// 全体の secrets.env の生の値は、op run を経由するかどうかで渡るものが変わる（issue #27）ので、エラーにする。
+// エラーには行番号と名前を出し、値は出さない。
+func TestParseSecretsRejectsRaw(t *testing.T) {
+	cases := map[string]string{
+		"A=op://v/i/f\nTOKEN=raw-secret-value\n": "/c/secrets.env:2: TOKEN",
+		"EMPTY=\n":                               "/c/secrets.env:1: EMPTY",
+		"Q=\"raw-secret\"\n":                     "/c/secrets.env:1: Q",
+	}
+	for in, want := range cases {
+		_, err := ParseSecrets("/c/secrets.env", []byte(in))
+		if err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("ParseSecrets(%q) = %v, want prefix %q", in, err, want)
+			continue
+		}
+		if strings.Contains(err.Error(), "raw-secret") {
+			t.Errorf("値がエラーに出た: %v", err)
+		}
+		if !strings.Contains(err.Error(), "op://") || !strings.Contains(err.Error(), "keychain://") {
+			t.Errorf("書ける参照を案内していない: %v", err)
+		}
+	}
+}
+
+// プロジェクトの .env は、アプリの設定の行があってよい（ParseEnv は今までどおり）。
+func TestParseEnvAllowsRaw(t *testing.T) {
+	if _, err := ParseEnv("/p/.env", []byte("VITE_API_URL=http://localhost\n")); err != nil {
+		t.Error(err)
+	}
+}

@@ -5,15 +5,6 @@ import (
 	"testing"
 )
 
-func TestHasOpRef(t *testing.T) {
-	if !HasOpRef([]byte("X=op://vault/item/field\n")) {
-		t.Error("op:// を見つけない")
-	}
-	if HasOpRef([]byte("Z=literal\n")) {
-		t.Error("op:// がないのに true")
-	}
-}
-
 func TestArgv(t *testing.T) {
 	got := Argv("/abs/dev", []string{"/p/.env", "/c/secrets.env"}, []string{"nvim", "."})
 	want := []string{"op", "run", "--no-masking",

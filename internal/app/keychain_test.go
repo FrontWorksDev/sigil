@@ -473,3 +473,65 @@ func TestVolumesCheckedAfterKeychain(t *testing.T) {
 		t.Errorf("calls = %v", e.runner.calls)
 	}
 }
+
+// ---- /code-review の指摘（issue #27） ----
+
+func TestGlobalOpAndKeychainSameNameWithoutOp(t *testing.T) {
+	// 全体に同じ名前を op:// と keychain:// で書くと、どの端末でもキーチェーンの値が使われる
+	// （inner でも SecretEnv が op run の値より後に足されるので、キーチェーンが勝つ）。
+	// op のない端末で、読めたキーチェーンの値を捨てないこと
+	e, kc := keychainEnv(t, true)
+	e.write(filepath.Join(e.home, ".config", "sigil", "secrets.env"), "WAKATIME_API_KEY=op://v/w/f\nWAKATIME_API_KEY=keychain://w\n")
+	e.sec.on(secret.SecurityArgs("w", kc), "v4lue\n", "", nil)
+	if code := e.run(); code != 0 {
+		t.Fatal(e.stderr.String())
+	}
+	c := e.runCall()
+	if !slices.Contains(c.args, "WAKATIME_API_KEY") || !reflect.DeepEqual(c.env, []string{"WAKATIME_API_KEY=v4lue"}) {
+		t.Errorf("キーチェーンの値を渡していない: args=%v env=%v\n%s", c.args, c.env, e.stderr.String())
+	}
+}
+
+func TestOpRefInCommentDoesNotNeedOp(t *testing.T) {
+	// コメントの中の op:// は参照ではない。op run も「op が見つからない」の注意も要らない
+	for _, withOp := range []bool{true, false} {
+		e, kc := keychainEnv(t, true)
+		e.write(filepath.Join(e.home, ".config", "sigil", "secrets.env"), "# 以前は op://Private/WakaTime/credential\nWAKATIME_API_KEY=keychain://w\n")
+		e.sec.on(secret.SecurityArgs("w", kc), "v4lue\n", "", nil)
+		if withOp {
+			e.opPath = "/opt/bin/op"
+		}
+		if code := e.run(); code != 0 {
+			t.Fatal(e.stderr.String())
+		}
+		for _, x := range e.execs {
+			if x.argv0 == "/opt/bin/op" {
+				t.Errorf("op=%v: op run に置き換えた: %v", withOp, x.argv)
+			}
+		}
+		if strings.Contains(e.stderr.String(), "op が見つからない") {
+			t.Errorf("op=%v: 要らない注意を出した: %q", withOp, e.stderr.String())
+		}
+		if c := e.runCall(); !reflect.DeepEqual(c.env, []string{"WAKATIME_API_KEY=v4lue"}) {
+			t.Errorf("op=%v: docker の環境 = %v", withOp, c.env)
+		}
+	}
+}
+
+func TestOpRefInCommentNotLoadedInInner(t *testing.T) {
+	// secrets.env の op:// がコメントだけなら、op run に secrets.env を渡していない。
+	// inner でも、全体の値を読み込めたとはみなさない（コメントで globalLoaded を立てない）
+	e := overriddenEnv(t, "# op://v/x/f\nX=keychain://other\n")
+	e.write(".sigil", "env X\nenv A\n")
+	e.write(".env", "X=keychain://svc\nA=op://v/a/f\n")
+	e.opPath = "/opt/bin/op"
+	if code := e.run(); code != 0 {
+		t.Fatal(e.stderr.String())
+	}
+	x := e.lastExec()
+	for _, a := range x.argv {
+		if strings.HasSuffix(a, "secrets.env") {
+			t.Errorf("コメントの op:// で secrets.env を op run に渡した: %v", x.argv)
+		}
+	}
+}

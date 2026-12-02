@@ -5,16 +5,9 @@
 // 値の解決は op run に任せ、環境変数として sigil に渡してもらう。
 package secret
 
-import "bytes"
-
 // InnerEnv は、op run から起動し直された側であることを示す環境変数。
 // これがあれば、承認の確認と op run をもう一度行わない（無限ループ防止）。
 const InnerEnv = "SIGIL_INNER"
-
-// HasOpRef は、.env の内容に op:// 参照があるかを返す。
-func HasOpRef(data []byte) bool {
-	return bytes.Contains(data, []byte("op://"))
-}
 
 // Argv は op run の argv を返す（argv[0] は "op"）。
 //

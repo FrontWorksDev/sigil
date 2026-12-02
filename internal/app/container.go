@@ -102,10 +102,13 @@ func ensureContainer(d Deps, u *ui.UI, client docker.Client, p project.Project, 
 	// 全体の secrets.env の op:// の値が環境に入るのは、op run を経由し、そのとき secrets.env を渡した
 	// （op:// を含む。writeOpFiles）ときだけ。それ以外で LookupEnv を見ると、全体の値ではなく
 	// ホストのシェルの値になってしまう（#25 の最終レビュー、issue #27）
-	globalLoaded := inner && s.secrets != nil && secret.HasOpRef(s.secrets)
+	globalLoaded := inner && s.globalHasOp()
 	globalOp := map[string]bool{}
 	for _, e := range s.globalEntries {
-		if e.Scheme == secret.Op {
+		// キーチェーンから読むと決めた名前（全体に同じ名前を keychain:// でも書いたもの）は除く。
+		// inner でもキーチェーンの値が op run の値より後に足されて勝つので、op のない端末でも
+		// キーチェーンの値を渡し、端末によって結果が変わらないようにする（/code-review の指摘）
+		if e.Scheme == secret.Op && !fromKeychain[e.Name] {
 			globalOp[e.Name] = true
 		}
 	}

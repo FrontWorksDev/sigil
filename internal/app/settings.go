@@ -187,7 +187,21 @@ const (
 
 // needsOp は、op run で読み込むものがあるかを返す。
 func (s settings) needsOp() bool {
-	return s.opEnv != nil || (s.secrets != nil && secret.HasOpRef(s.secrets))
+	return s.opEnv != nil || s.globalHasOp()
+}
+
+// globalHasOp は、全体の secrets.env に op:// の参照の行があるかを返す。
+// ファイルの文字列を探すのではなく、読み取った行で判断する。コメントの中の op:// で op run を起動したり、
+// inner で全体の値を読み込めたとみなしたりしないため（/code-review の指摘、issue #27）。
+// op run に secrets.env を渡すか（writeOpFiles）と、inner で読み込めたとみなすか（globalLoaded）は、
+// 必ずこれで判断し、同じ解釈にそろえる。
+func (s settings) globalHasOp() bool {
+	for _, e := range s.globalEntries {
+		if e.Scheme == secret.Op {
+			return true
+		}
+	}
+	return false
 }
 
 // writeOpFiles は op run に渡すファイルを、プロジェクト → 全体の順で返す。
@@ -209,7 +223,7 @@ func (s settings) writeOpFiles() (files []string, tmpDir string, err error) {
 		}
 		files = append(files, p)
 	}
-	if s.secrets != nil && secret.HasOpRef(s.secrets) {
+	if s.globalHasOp() {
 		files = append(files, s.secretsPth)
 	}
 	return files, tmpDir, nil

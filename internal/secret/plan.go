@@ -9,11 +9,11 @@ type Plan struct {
 
 // MakePlan は、同じ名前が複数にあるときの優先順位を決める。
 //
-// 全体の secrets.env は、op://・keychain://・生の値のどれでもプロジェクトの .env に勝つ。
+// 全体の secrets.env は、op://・keychain:// のどちらでもプロジェクトの .env に勝つ。
 // プロジェクトの .env で全体のシークレットを上書きされないようにするため（op run の順序と同じ）。
 //
 //   - project は選び終えた組（列挙済み・拒否されていない、Op か Keychain）
-//   - global は secrets.env の全行（生の値を含む。値自体は持たない）
+//   - global は secrets.env の全行（参照だけ。生の値の行は ParseSecrets がエラーにする。issue #27）
 //   - listed は、.sigil と全体設定で env として列挙された名前
 //
 // 全体の Keychain は、列挙された名前だけを読む（列挙していない名前を勝手に渡さない）。

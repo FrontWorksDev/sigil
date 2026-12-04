@@ -99,10 +99,19 @@ func ensureContainer(d Deps, u *ui.UI, client docker.Client, p project.Project, 
 		fromKeychain[e.Name] = true
 	}
 
-	// 全体の secrets.env の値が環境に入るのは、op run を経由し、そのとき secrets.env を渡した
+	// 全体の secrets.env の op:// の値が環境に入るのは、op run を経由し、そのとき secrets.env を渡した
 	// （op:// を含む。writeOpFiles）ときだけ。それ以外で LookupEnv を見ると、全体の値ではなく
-	// ホストのシェルの値になってしまう
-	globalLoaded := inner && s.secrets != nil && secret.HasOpRef(s.secrets)
+	// ホストのシェルの値になってしまう（#25 の最終レビュー、issue #27）
+	globalLoaded := inner && s.globalHasOp()
+	globalOp := map[string]bool{}
+	for _, e := range s.globalEntries {
+		// キーチェーンから読むと決めた名前（全体に同じ名前を keychain:// でも書いたもの）は除く。
+		// inner でもキーチェーンの値が op run の値より後に足されて勝つので、op のない端末でも
+		// キーチェーンの値を渡し、端末によって結果が変わらないようにする（/code-review の指摘）
+		if e.Scheme == secret.Op && !fromKeychain[e.Name] {
+			globalOp[e.Name] = true
+		}
+	}
 
 	// ro は docker run の直前にも解決し直し、承認したものと比べる。承認からここまでには op run や
 	// キーチェーンのダイアログが入り、長く空くことがある。その間に、パスの途中のフォルダを
@@ -127,12 +136,12 @@ func ensureContainer(d Deps, u *ui.UI, client docker.Client, p project.Project, 
 	var envs []string
 	passWaka := false
 	for _, name := range cfg.Envs {
-		if s.plan.Overridden[name] && !fromKeychain[name] && !globalLoaded {
-			// プロジェクトの .env の参照は、全体の secrets.env（生の値か op://）に負けて使わない。
-			// その全体の値を読み込めていないので、渡さない。LookupEnv は見ない（ホストのシェルの、
+		if globalOp[name] && !globalLoaded {
+			// 全体の secrets.env の op:// から読むと決めた名前（プロジェクトの .env の参照が負けた名前を含む）は、
+			// その値を読み込めていなければ渡さない。LookupEnv は見ない（ホストのシェルの、
 			// 権限の広いトークンが、利用者の意図に反して代わりに渡らないように）。
-			// 全体の勝者がキーチェーンのとき（fromKeychain）は、下のキーチェーンの扱いになる。
-			info(d, "注意: %s は全体の secrets.env が優先されますが、その値を読み込めなかったので渡しません", name)
+			// 全体の keychain:// の名前は、下のキーチェーンの扱いになる。
+			info(d, "注意: %s は全体の secrets.env から読み込むはずでしたが、読み込めなかったので渡しません", name)
 			continue
 		}
 		if fromKeychain[name] {

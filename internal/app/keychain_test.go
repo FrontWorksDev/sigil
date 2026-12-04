@@ -331,9 +331,9 @@ func TestSummonStageNote(t *testing.T) {
 	}
 }
 
-// ---- 全体の secrets.env に負けた名前（最終レビュー） ----
+// ---- 全体の secrets.env の op:// の名前（#25 の最終レビュー、issue #27） ----
 
-const overriddenNote = "注意: X は全体の secrets.env が優先されますが、その値を読み込めなかったので渡しません"
+const overriddenNote = "注意: X は全体の secrets.env から読み込むはずでしたが、読み込めなかったので渡しません"
 
 // overriddenEnv は、プロジェクトの .env に X=keychain://svc、全体の secrets.env に globalLine を書いた環境を返す。
 // ホストのシェルにも X がある（それが代わりに渡らないことを確かめるため）。
@@ -382,19 +382,20 @@ func (e *testEnv) assertXNotPassed() {
 	}
 }
 
-func TestOverriddenRawGlobalNotLoaded(t *testing.T) {
-	// 全体が生の値で op:// を含まないと、op run は secrets.env を読まない。ホストの X を代わりに渡さない
-	e := overriddenEnv(t, "X=raw\n")
-	e.opPath = "/opt/bin/op" // op があっても、読み込むものがないので op run はしない
-	if code := e.run(); code != 0 {
-		t.Fatal(e.stderr.String())
+func TestGlobalRawValueStops(t *testing.T) {
+	// 全体の secrets.env の生の値は、op run を経由するかで渡るものが変わるのでエラーにする（issue #27）。
+	// 値はエラーに出さず、コンテナも作らない
+	e := overriddenEnv(t, "X=raw-secret-value\n")
+	if code := e.run(); code != 1 {
+		t.Fatalf("code = %d, %s", code, e.stderr.String())
 	}
-	for _, x := range e.execs {
-		if x.argv0 == "/opt/bin/op" {
-			t.Fatalf("op run に置き換えた: %v", x.argv)
-		}
+	out := e.stderr.String()
+	if !strings.Contains(out, "secrets.env:1: X の値が参照ではありません") || strings.Contains(out, "raw-secret-value") {
+		t.Errorf("stderr = %q", out)
 	}
-	e.assertXNotPassed()
+	if len(e.runner.find("docker run")) != 0 || len(e.execs) != 0 || len(e.sec.calls) != 0 {
+		t.Errorf("止まっていない: calls=%v execs=%v", e.runner.calls, e.execs)
+	}
 }
 
 func TestOverriddenOpGlobalWithoutOp(t *testing.T) {
@@ -406,24 +407,38 @@ func TestOverriddenOpGlobalWithoutOp(t *testing.T) {
 	e.assertXNotPassed()
 }
 
-func TestOverriddenRawGlobalInnerNoOpInSecrets(t *testing.T) {
-	// inner でも、secrets.env を op run に渡していなければ（op:// がなければ）、X はシェルの値
-	e := overriddenEnv(t, "X=raw\n")
-	e.write(".sigil", "env X\nenv A\n")
-	e.write(".env", "X=keychain://svc\nA=op://v/a/f\n")
-	e = innerAfterApproval(t, e)
-	e.vars["A"] = "from-op"
+func TestGlobalOnlyOpWithoutOp(t *testing.T) {
+	// 全体の secrets.env にだけある op:// の名前も、op がなく読み込めなければ、ホストの X を代わりに渡さない（issue #27）
+	e := newEnv(t)
+	e.globalConfig("env X\n")
+	e.write(filepath.Join(e.home, ".config", "sigil", "secrets.env"), "X=op://v/i/f\n")
+	e.vars["X"] = "host"
 	if code := e.run(); code != 0 {
 		t.Fatal(e.stderr.String())
 	}
 	e.assertXNotPassed()
 }
 
+func TestNameNotInSecretsUsesHost(t *testing.T) {
+	// secrets.env にない名前は、今までどおりホストの値で判断する（全体の op:// の名前だけを絞る）
+	e := newEnv(t)
+	e.globalConfig("env Y\n")
+	e.write(filepath.Join(e.home, ".config", "sigil", "secrets.env"), "# メモ\n")
+	e.vars["Y"] = "host"
+	e.vars["SIGIL_INNER"] = "1"
+	if code := e.run(); code != 0 {
+		t.Fatal(e.stderr.String())
+	}
+	if c := e.runCall(); !slices.Contains(c.args, "Y") {
+		t.Errorf("secrets.env にない名前を渡していない: %v", c.args)
+	}
+}
+
 func TestOverriddenGlobalLoadedInInner(t *testing.T) {
 	// secrets.env に op:// があり、op run に渡した inner では、全体の値が環境に入っているので渡す
-	e := overriddenEnv(t, "X=raw\nY=op://v/y/f\n")
+	e := overriddenEnv(t, "X=op://v/x/f\n")
 	e = innerAfterApproval(t, e)
-	e.vars["X"] = "raw"
+	e.vars["X"] = "from-op"
 	if code := e.run(); code != 0 {
 		t.Fatal(e.stderr.String())
 	}
@@ -456,5 +471,67 @@ func TestVolumesCheckedAfterKeychain(t *testing.T) {
 	}
 	if len(e.runner.find("docker volume create")) != len(docker.ProjectVolumes("x")) {
 		t.Errorf("calls = %v", e.runner.calls)
+	}
+}
+
+// ---- /code-review の指摘（issue #27） ----
+
+func TestGlobalOpAndKeychainSameNameWithoutOp(t *testing.T) {
+	// 全体に同じ名前を op:// と keychain:// で書くと、どの端末でもキーチェーンの値が使われる
+	// （inner でも SecretEnv が op run の値より後に足されるので、キーチェーンが勝つ）。
+	// op のない端末で、読めたキーチェーンの値を捨てないこと
+	e, kc := keychainEnv(t, true)
+	e.write(filepath.Join(e.home, ".config", "sigil", "secrets.env"), "WAKATIME_API_KEY=op://v/w/f\nWAKATIME_API_KEY=keychain://w\n")
+	e.sec.on(secret.SecurityArgs("w", kc), "v4lue\n", "", nil)
+	if code := e.run(); code != 0 {
+		t.Fatal(e.stderr.String())
+	}
+	c := e.runCall()
+	if !slices.Contains(c.args, "WAKATIME_API_KEY") || !reflect.DeepEqual(c.env, []string{"WAKATIME_API_KEY=v4lue"}) {
+		t.Errorf("キーチェーンの値を渡していない: args=%v env=%v\n%s", c.args, c.env, e.stderr.String())
+	}
+}
+
+func TestOpRefInCommentDoesNotNeedOp(t *testing.T) {
+	// コメントの中の op:// は参照ではない。op run も「op が見つからない」の注意も要らない
+	for _, withOp := range []bool{true, false} {
+		e, kc := keychainEnv(t, true)
+		e.write(filepath.Join(e.home, ".config", "sigil", "secrets.env"), "# 以前は op://Private/WakaTime/credential\nWAKATIME_API_KEY=keychain://w\n")
+		e.sec.on(secret.SecurityArgs("w", kc), "v4lue\n", "", nil)
+		if withOp {
+			e.opPath = "/opt/bin/op"
+		}
+		if code := e.run(); code != 0 {
+			t.Fatal(e.stderr.String())
+		}
+		for _, x := range e.execs {
+			if x.argv0 == "/opt/bin/op" {
+				t.Errorf("op=%v: op run に置き換えた: %v", withOp, x.argv)
+			}
+		}
+		if strings.Contains(e.stderr.String(), "op が見つからない") {
+			t.Errorf("op=%v: 要らない注意を出した: %q", withOp, e.stderr.String())
+		}
+		if c := e.runCall(); !reflect.DeepEqual(c.env, []string{"WAKATIME_API_KEY=v4lue"}) {
+			t.Errorf("op=%v: docker の環境 = %v", withOp, c.env)
+		}
+	}
+}
+
+func TestOpRefInCommentNotLoadedInInner(t *testing.T) {
+	// secrets.env の op:// がコメントだけなら、op run に secrets.env を渡していない。
+	// inner でも、全体の値を読み込めたとはみなさない（コメントで globalLoaded を立てない）
+	e := overriddenEnv(t, "# op://v/x/f\nX=keychain://other\n")
+	e.write(".sigil", "env X\nenv A\n")
+	e.write(".env", "X=keychain://svc\nA=op://v/a/f\n")
+	e.opPath = "/opt/bin/op"
+	if code := e.run(); code != 0 {
+		t.Fatal(e.stderr.String())
+	}
+	x := e.lastExec()
+	for _, a := range x.argv {
+		if strings.HasSuffix(a, "secrets.env") {
+			t.Errorf("コメントの op:// で secrets.env を op run に渡した: %v", x.argv)
+		}
 	}
 }

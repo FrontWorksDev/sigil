@@ -437,7 +437,7 @@ func TestContractScreenKeychainSource(t *testing.T) {
 		}
 		e.write(".sigil", "env WAKA\nenv OPENAI\n")
 		e.write(".env", "WAKA=keychain://wakatime\nOPENAI=op://Dev/OpenAI/credential\n")
-		e.write(filepath.Join(e.home, ".config", "sigil", "secrets.env"), "OPENAI=raw\n")
+		e.write(filepath.Join(e.home, ".config", "sigil", "secrets.env"), "OPENAI=op://Global/OpenAI/credential\n")
 		e.tty = "n\n"
 		if code := e.run(); code != 1 {
 			t.Fatalf("%s: code = %d", mode, code)

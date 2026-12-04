@@ -138,13 +138,19 @@ RUN if ! getent group "${USER_GID}" >/dev/null; then \
 ARG SIGIL_REFRESH
 
 # --- Neovim（LazyVim は新しい Neovim が必要なので公式リリースから） ----
+# GNU tar は root で動くと、アーカイブに記録された所有者と権限をそのまま使う（--same-owner と
+# --same-permissions が既定で、umask は効かない）。公式のアーカイブは 1001:1001（GitHub のランナー）で
+# 記録されているので、dev の UID / GID が 1001 の端末では、コンテナの中から Neovim の本体を書き換え
+# られた。書き換えはそのコンテナに残り続け、sigil-check も /opt/ をイメージの場所として信頼して
+# 実行する。--no-same-owner で root の所有にし、--no-same-permissions で umask（022）を効かせて、
+# グループとほかのユーザーの書き込みの権限を外す。アーカイブの中身に頼らないため（issue #35）。
 RUN case "${TARGETARCH}" in \
       amd64) arch=x86_64 ;; \
       arm64) arch=arm64 ;; \
       *) echo "unsupported arch: ${TARGETARCH}" >&2; exit 1 ;; \
     esac \
  && curl -fsSL "https://github.com/neovim/neovim/releases/download/${NVIM_VERSION}/nvim-linux-${arch}.tar.gz" \
-    | tar -xz -C /opt \
+    | tar -xz --no-same-owner --no-same-permissions -C /opt \
  && ln -s "/opt/nvim-linux-${arch}/bin/nvim" /usr/local/bin/nvim
 
 # pnpm / yarn と、LazyVim の treesitter が使う tree-sitter CLI

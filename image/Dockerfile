@@ -138,13 +138,17 @@ RUN if ! getent group "${USER_GID}" >/dev/null; then \
 ARG SIGIL_REFRESH
 
 # --- Neovim（LazyVim は新しい Neovim が必要なので公式リリースから） ----
+# GNU tar は root で動くと、アーカイブに記録された所有者を復元する（--same-owner が既定）。
+# 記録された UID / GID が dev（USER_UID / USER_GID）と同じだと、コンテナの中から Neovim の本体を
+# 書き換えられ、同じイメージを使うほかのプロジェクトのコンテナにも及ぶ。--no-same-owner で
+# 展開した root の所有にする（issue #35）。
 RUN case "${TARGETARCH}" in \
       amd64) arch=x86_64 ;; \
       arm64) arch=arm64 ;; \
       *) echo "unsupported arch: ${TARGETARCH}" >&2; exit 1 ;; \
     esac \
  && curl -fsSL "https://github.com/neovim/neovim/releases/download/${NVIM_VERSION}/nvim-linux-${arch}.tar.gz" \
-    | tar -xz -C /opt \
+    | tar -xz --no-same-owner -C /opt \
  && ln -s "/opt/nvim-linux-${arch}/bin/nvim" /usr/local/bin/nvim
 
 # pnpm / yarn と、LazyVim の treesitter が使う tree-sitter CLI

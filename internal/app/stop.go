@@ -42,28 +42,31 @@ func hasProjectVolumes(client docker.Client, p project.Project) bool {
 
 // removeProjectNetwork は、プロジェクトごとのネットワーク（26 章）を、このプロジェクトのもので
 // （名前とラベルの両方が合う）、つながっているコンテナが 1 つもないときだけ消す。
-// コンテナを消したあとに呼ぶこと。消さなかった理由は、ラベルが違ったとき（netForeign）だけ返す。
+// コンテナを消したあとに呼ぶこと。消さなかった理由を返す（stop は黙り、purge は知らせる）。
 //
 // 停止中のコンテナだけがつながったネットワークも docker network rm は消してしまい、そのコンテナは
 // 起動できなくなるので、つながっているコンテナがあれば（確かめられなくても）消さない。
 func removeProjectNetwork(client docker.Client, p project.Project) netResult {
 	name := docker.NetworkName(p.ContainerName)
 	exists, err := client.NetworkExists(name)
-	if err != nil || !exists {
-		return netKept
+	if err != nil {
+		return netFailed
+	}
+	if !exists {
+		return netMissing
 	}
 	got, ok, err := client.NetworkProject(name)
 	if err != nil {
-		return netKept
+		return netFailed
 	}
 	if !ok || got != p.Root {
 		return netForeign
 	}
 	if inUse, err := client.NetworkInUse(name); err != nil || inUse {
-		return netKept
+		return netFailed
 	}
 	if err := client.RemoveNetwork(name); err != nil {
-		return netKept
+		return netFailed
 	}
 	return netRemoved
 }
@@ -71,7 +74,8 @@ func removeProjectNetwork(client docker.Client, p project.Project) netResult {
 type netResult int
 
 const (
-	netKept netResult = iota // ない・確かめられない・使われている・消せなかった
+	netMissing netResult = iota // ない
 	netRemoved
-	netForeign
+	netForeign // ラベルが違う・ない
+	netFailed  // 確かめられない・つながっているコンテナがある・消せなかった
 )

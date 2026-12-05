@@ -192,9 +192,15 @@ func ensureContainer(d Deps, u *ui.UI, client docker.Client, p project.Project, 
 			return false, loref("領域の結界が別のものと混ざっています", "%s",
 				(&docker.ForeignNetworkError{Name: ui.EscapeLine(fe.Name)}).Error())
 		}
-		// docker の標準エラー（アドレスの枠を使い切ったなど）を含みうるので、端末の制御文字をエスケープして見せる
-		// （改行は残し、printError が字下げする）
-		return false, loref("領域の結界を張れません", "%s", ui.Escape(err.Error()))
+		var ce *docker.NetworkCreateError
+		if errors.As(err, &ce) {
+			// docker の標準エラー（アドレスの枠を使い切ったなど）を含みうるので、端末の制御文字をエスケープして見せる
+			// （改行は残し、printError が字下げする）
+			return false, loref("領域の結界を張れません", "%s", ui.Escape(err.Error()))
+		}
+		// docker に問い合わせられない・ラベルを読めないときは、ボリュームと同じ見出しにする
+		// （ネットワークやアドレスの問題だと思わせないため）
+		return false, lore("領域の様子を確かめられません", err)
 	}
 
 	spec := docker.RunSpec{
@@ -286,6 +292,12 @@ func useExisting(d Deps, u *ui.UI, client docker.Client, p project.Project, ci d
 			return c.Start(p.ContainerName)
 		})
 		if err != nil {
+			// 停止中のコンテナだけがつながったネットワークは、docker network prune などで消されうる。
+			// 消されたネットワークを指すコンテナは、作り直さないと起動できないので、そう案内する（26 章）
+			if exists, nerr := client.NetworkExists(docker.NetworkName(p.ContainerName)); nerr == nil && !exists {
+				return loref("領域を再展開できませんでした", "%s の結界（ネットワーク %s）が消されています。sigil stop してから、もう一度実行してください",
+					p.ContainerName, docker.NetworkName(p.ContainerName))
+			}
 			return loref("領域を再展開できませんでした", "%s を起動できませんでした: %w", p.ContainerName, err)
 		}
 	}

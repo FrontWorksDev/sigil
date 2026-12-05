@@ -320,3 +320,89 @@ func TestPurgeWarnsForeignNetwork(t *testing.T) {
 		t.Errorf("stderr = %s", e.stderr.String())
 	}
 }
+
+// purge でネットワークを消せなかったときは知らせる（浄化は止めない）。
+func TestPurgeWarnsNetworkRemoveFailure(t *testing.T) {
+	for _, tc := range []struct {
+		desc  string
+		setup func(e *testEnv)
+	}{
+		{"network rm が失敗", func(e *testEnv) { e.runner.on("docker network rm", "", errors.New("exit status 1")) }},
+		{"つながっているコンテナがある", func(e *testEnv) { e.runner.on("docker ps -a --filter network=", e.netName()+"\n", nil) }},
+	} {
+		t.Run(tc.desc, func(t *testing.T) {
+			e := newEnv(t)
+			e.container("running", curLayout)
+			e.network(e.proj)
+			tc.setup(e)
+			e.tty = "y\n"
+			if code := e.run("purge"); code != 0 {
+				t.Fatalf("code = %d, stderr = %s", code, e.stderr.String())
+			}
+			out := e.stderr.String()
+			if !strings.Contains(out, "ネットワーク "+e.netName()+" を消せませんでした") || !strings.Contains(out, "浄化しました") {
+				t.Errorf("stderr = %s", out)
+			}
+		})
+	}
+}
+
+// ボリュームを消せずに止まっても、コンテナを消したあとならネットワークは消す。
+func TestPurgeRemovesNetworkEvenIfVolumeRmFails(t *testing.T) {
+	e := newEnv(t)
+	e.container("running", curLayout)
+	e.allVolumes()
+	e.network(e.proj)
+	e.runner.on("docker volume rm", "", errors.New("volume is in use"))
+	e.tty = "y\n"
+	if code := e.run("purge"); code != 1 {
+		t.Fatalf("code = %d", code)
+	}
+	if len(e.runner.find("docker network rm "+e.netName())) != 1 {
+		t.Errorf("ネットワークを消していない: %v", e.runner.calls)
+	}
+}
+
+// 停止中のコンテナのネットワークが消されていて起動できなければ、作り直しを案内する。
+func TestStartFailureWithMissingNetworkHintsStop(t *testing.T) {
+	e := newEnv(t)
+	e.container("exited", curLayout)
+	e.runner.on("docker start", "", errors.New("network not found"))
+	if code := e.run(); code != 1 {
+		t.Fatalf("code = %d", code)
+	}
+	out := e.stderr.String()
+	if !strings.Contains(out, "ネットワーク "+e.netName()+"）が消されています") || !strings.Contains(out, "sigil stop") {
+		t.Errorf("stderr = %s", out)
+	}
+}
+
+// ネットワークがあるのに起動できないときは、今までどおりの文。
+func TestStartFailureWithNetworkKeepsMessage(t *testing.T) {
+	e := newEnv(t)
+	e.container("exited", curLayout)
+	e.network(e.proj)
+	e.runner.on("docker start", "", errors.New("boom"))
+	if code := e.run(); code != 1 {
+		t.Fatalf("code = %d", code)
+	}
+	if out := e.stderr.String(); !strings.Contains(out, "を起動できませんでした") || strings.Contains(out, "消されています") {
+		t.Errorf("stderr = %s", out)
+	}
+}
+
+// docker に問い合わせられないときは「結界を張れません」ではなく、ボリュームと同じ見出し。
+func TestNetworkLookupFailureTitle(t *testing.T) {
+	e := newEnv(t)
+	e.runner.on("docker network ls", "", errors.New("Cannot connect to the Docker daemon"))
+	if code := e.run(); code != 1 {
+		t.Fatalf("code = %d", code)
+	}
+	out := e.stderr.String()
+	if !strings.Contains(out, "領域の様子を確かめられません") || strings.Contains(out, "結界を張れません") {
+		t.Errorf("stderr = %s", out)
+	}
+	if len(e.runner.find("docker run")) != 0 {
+		t.Error("docker run を呼んだ")
+	}
+}

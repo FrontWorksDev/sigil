@@ -30,6 +30,20 @@ func (e *ForeignNetworkError) Error() string {
 	return "ネットワーク " + e.Name + " は、このプロジェクトのために sigil が作ったものではありません。docker network inspect で確かめてから docker network rm で消してください"
 }
 
+// NetworkCreateError は、プロジェクトごとのネットワークを作れなかったこと（アドレスの枠を使い切ったなど）。
+// docker に問い合わせられない・ラベルを読めないときと分けて、案内の見出しを変えるために使う。
+// Err は docker の標準エラーを含みうるので、表示する側でエスケープすること。
+type NetworkCreateError struct {
+	Name string
+	Err  error
+}
+
+func (e *NetworkCreateError) Error() string {
+	return "ネットワーク " + e.Name + " を作れません（" + e.Err.Error() + "）"
+}
+
+func (e *NetworkCreateError) Unwrap() error { return e.Err }
+
 // EnsureNetwork は、プロジェクトごとのネットワークを用意する。なければラベル付きで作り、
 // あればラベルがこのプロジェクトのものかを確かめる。docker run の前に呼ぶこと。
 //
@@ -50,7 +64,7 @@ func (c Client) EnsureNetwork(container, projectRoot string) error {
 				return aerr
 			}
 			if !again {
-				return fmt.Errorf("ネットワーク %s を作れません（%w）", name, err)
+				return &NetworkCreateError{Name: name, Err: err}
 			}
 		}
 	}

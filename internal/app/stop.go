@@ -18,6 +18,9 @@ func stop(d Deps, client docker.Client, p project.Project) error {
 		}
 		info(d, "領域 %s を解除しました", p.ContainerName)
 	}
+	// ネットワークは中身がなく、アドレスの枠には限りがあるので、stop でも消す（26 章）。
+	// 消せなくても、stop の目的は果たしているので黙る（次に作るときに確かめ直す）
+	removeProjectNetwork(client, p)
 	// プロジェクトごとのボリュームは消さない（間違えて stop しても、キャッシュやインストールしたものが消えないように）。
 	// 残っていれば消し方を知らせる。確かめられなくても、stop の目的は果たしているので黙る
 	if hasProjectVolumes(client, p) {
@@ -36,3 +39,39 @@ func hasProjectVolumes(client docker.Client, p project.Project) bool {
 	}
 	return false
 }
+
+// removeProjectNetwork は、プロジェクトごとのネットワーク（26 章）を、このプロジェクトのもので
+// （名前とラベルの両方が合う）、つながっているコンテナが 1 つもないときだけ消す。
+// コンテナを消したあとに呼ぶこと。消さなかった理由は、ラベルが違ったとき（netForeign）だけ返す。
+//
+// 停止中のコンテナだけがつながったネットワークも docker network rm は消してしまい、そのコンテナは
+// 起動できなくなるので、つながっているコンテナがあれば（確かめられなくても）消さない。
+func removeProjectNetwork(client docker.Client, p project.Project) netResult {
+	name := docker.NetworkName(p.ContainerName)
+	exists, err := client.NetworkExists(name)
+	if err != nil || !exists {
+		return netKept
+	}
+	got, ok, err := client.NetworkProject(name)
+	if err != nil {
+		return netKept
+	}
+	if !ok || got != p.Root {
+		return netForeign
+	}
+	if inUse, err := client.NetworkInUse(name); err != nil || inUse {
+		return netKept
+	}
+	if err := client.RemoveNetwork(name); err != nil {
+		return netKept
+	}
+	return netRemoved
+}
+
+type netResult int
+
+const (
+	netKept netResult = iota // ない・確かめられない・使われている・消せなかった
+	netRemoved
+	netForeign
+)

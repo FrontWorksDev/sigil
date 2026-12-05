@@ -15,7 +15,7 @@ const (
 	// LayoutLabel は、コンテナのマウント配置の版を示すラベル。
 	// 配置を変えたら LayoutVersion を上げ、古いコンテナを作り直してもらう。
 	LayoutLabel   = "sigil.layout"
-	LayoutVersion = "5"
+	LayoutVersion = "6"
 	// ProjectLabel は、コンテナがどのプロジェクトのものかを示すラベル。sigil ls で使う。
 	ProjectLabel = "sigil.project"
 	// ReadOnlyLabel は、承認した ro のマウント（解決したパスとマウント先の JSON）を残すラベル。
@@ -98,6 +98,10 @@ func RunArgs(s RunSpec) []string {
 		"run", "-d", "--init",
 		"--name", s.Name,
 		"--hostname", "sigil",
+		// プロジェクトごとのネットワークに入れる（設計書 26 章）。既定の bridge では、ほかのプロジェクトの
+		// コンテナが 0.0.0.0 で待ち受けているものに接続できた（issue #40）。docker run の前に EnsureNetwork で
+		// ラベルを確かめておくこと
+		"--network", NetworkName(s.Name),
 		"--label", ProjectLabel + "=" + s.ProjectRoot,
 		"--label", LayoutLabel + "=" + LayoutVersion,
 		// ro がなくても必ず付ける。docker run のラベルはイメージのラベルより優先されるので、

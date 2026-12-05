@@ -245,3 +245,24 @@ func TestCommitHooksRefuseOldLayout(t *testing.T) {
 		t.Errorf("stderr = %s", c.stderr.String())
 	}
 }
+
+// プロジェクトごとのネットワーク以外にもつながっているコンテナでは、フックを実行しない（26 章）。
+func TestCommitHooksRefuseOtherNetwork(t *testing.T) {
+	c := newCommitEnv(t)
+	c.hook(".husky/_/pre-commit")
+	c.git("config", "core.hooksPath", ".husky/_")
+	c.commitAll("add hooks")
+	c.containerWithLabels("running", curLayout, map[string]string{"networks": "bridge," + c.name() + "-net"})
+	c.write("a.txt", "two\n")
+	c.write(gitcommit.MessageFile, "fix: a\n")
+	c.tty = "y\n"
+	if code := c.run("commit"); code != 1 {
+		t.Fatalf("code = %d, stderr = %s", code, c.stderr.String())
+	}
+	if len(c.dockerExecs()) != 0 {
+		t.Errorf("フックを実行した: %v", c.dockerExecs())
+	}
+	if !strings.Contains(c.stderr.String(), "領域の結界が乱れています") {
+		t.Errorf("stderr = %s", c.stderr.String())
+	}
+}

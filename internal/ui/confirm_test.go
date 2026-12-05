@@ -260,6 +260,7 @@ const askWithRefs = "sigil: 契約の確認 ── .sigil と .env の内容が�
 	"       持ち込むもの（ホストの環境変数）  FOO\n" +
 	"       持ち込むもの（ホストの環境変数）  BAR\n" +
 	"       門（ポート）                      127.0.0.1:5173:5173\n" +
+	"     門は、ほかのプロジェクトの領域からも届きます。認証のないサービスは、使うときだけ開いてください。\n" +
 	"     禁書庫から召喚するもの（.env で、1Password・キーチェーンから値を読み込む名前と参照先）:\n" +
 	"       API_KEY                  1Password    op://v/i/f\n" +
 	"       WAKA                     キーチェーン keychain://wakatime  （全体の設定が優先されるため使わない）\n" +
@@ -304,7 +305,7 @@ func TestContractScreenColor(t *testing.T) {
 		for _, want := range []string{"⟡ 契約の確認", "持ち込むもの", "ホストの環境変数", "門", "ポート", "禁書庫", "FOO", "127.0.0.1:5173:5173",
 			"op://v/i/f", "（.env に直接書かれた値）", "全体設定（~/.config/sigil/config）",
 			"1Password", "キーチェーン", "keychain://wakatime", "全体の設定が優先されるため使わない",
-			"1Password・キーチェーンから値を読み込む"} {
+			"1Password・キーチェーンから値を読み込む", "ほかのプロジェクトの領域からも届きます"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("mode %d: %q がない:\n%s", m, want, out)
 			}

@@ -51,6 +51,8 @@ func purge(d Deps, client docker.Client, p project.Project) error {
 	}
 
 	if !container && len(vols) == 0 {
+		// ネットワークは中身がないので、確認の一覧には出さず、残っていれば黙って消す（26 章）
+		purgeNetwork(d, client, p)
 		info(d, "領域 %s に浄化するものはありません", name)
 		return nil
 	}
@@ -120,8 +122,17 @@ func purge(d Deps, client docker.Client, p project.Project) error {
 				ui.EscapeLine(strings.Join(rm, ", ")), err)
 		}
 	}
+	purgeNetwork(d, client, p)
 	info(d, "領域 %s を浄化しました", name)
 	return nil
+}
+
+// purgeNetwork は、プロジェクトごとのネットワークを消す（removeProjectNetwork）。
+// ラベルの違うものは消さずに警告する（ボリュームと同じ）。それ以外で消せなくても、浄化は止めない。
+func purgeNetwork(d Deps, client docker.Client, p project.Project) {
+	if removeProjectNetwork(client, p) == netForeign {
+		info(d, "注意: ネットワーク %s は、このプロジェクトのものではないので消しません", ui.EscapeLine(docker.NetworkName(p.ContainerName)))
+	}
 }
 
 // ownContainer は、コンテナがあるか（exists）と、ラベル sigil.project がこのプロジェクトのパスと

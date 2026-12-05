@@ -49,9 +49,9 @@ func TestRunArgsPerProjectVolumes(t *testing.T) {
 	}
 }
 
-func TestRunArgsLayout5(t *testing.T) {
-	if !slices.Contains(flagValues(RunArgs(sampleSpec()), "--label"), "sigil.layout=5") {
-		t.Error("sigil.layout=5 がない")
+func TestRunArgsLayout6(t *testing.T) {
+	if !slices.Contains(flagValues(RunArgs(sampleSpec()), "--label"), "sigil.layout=6") {
+		t.Error("sigil.layout=6 がない")
 	}
 }
 

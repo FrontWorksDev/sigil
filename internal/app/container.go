@@ -183,6 +183,25 @@ func ensureContainer(d Deps, u *ui.UI, client docker.Client, p project.Project, 
 		}
 		return false, lore("領域の様子を確かめられません", err)
 	}
+	// プロジェクトごとのネットワークを用意する（設計書 26 章）。ボリュームと同じ理由で docker run の直前に行い、
+	// ラベルの違うもの（別のプロジェクトのものなど）にはつながない。つなぐと、そのプロジェクトのコンテナの
+	// 公開していないポートに届いてしまう
+	if err := client.EnsureNetwork(p.ContainerName, p.Root); err != nil {
+		var fe *docker.ForeignNetworkError
+		if errors.As(err, &fe) {
+			return false, loref("領域の結界が別のものと混ざっています", "%s",
+				(&docker.ForeignNetworkError{Name: ui.EscapeLine(fe.Name)}).Error())
+		}
+		var ce *docker.NetworkCreateError
+		if errors.As(err, &ce) {
+			// docker の標準エラー（アドレスの枠を使い切ったなど）を含みうるので、端末の制御文字をエスケープして見せる
+			// （改行は残し、printError が字下げする）
+			return false, loref("領域の結界を張れません", "%s", ui.Escape(err.Error()))
+		}
+		// docker に問い合わせられない・ラベルを読めないときは、ボリュームと同じ見出しにする
+		// （ネットワークやアドレスの問題だと思わせないため）
+		return false, lore("領域の様子を確かめられません", err)
+	}
 
 	spec := docker.RunSpec{
 		Name:          p.ContainerName,
@@ -254,8 +273,8 @@ func ensureContainer(d Deps, u *ui.UI, client docker.Client, p project.Project, 
 // useExisting は既存のコンテナを使えるようにする。古い layout ならエラー、停止中なら起動する。
 // 演出は 1 行だけにし、待ち時間は足さない（停止中なら docker start の間だけスピナーを回す）。
 func useExisting(d Deps, u *ui.UI, client docker.Client, p project.Project, ci docker.Info, home string, dd dirs) error {
-	if ci.Layout != docker.LayoutVersion {
-		return loref("旧き紋章の領域です", "%s は古い sigil で作られています。sigil stop してから、もう一度実行してください", p.ContainerName)
+	if err := checkExistingContainer(ci, p); err != nil {
+		return err
 	}
 	hintNoClaudeShared(d, ci, home, dd)
 	if ci.State == docker.Stopped {
@@ -273,10 +292,36 @@ func useExisting(d Deps, u *ui.UI, client docker.Client, p project.Project, ci d
 			return c.Start(p.ContainerName)
 		})
 		if err != nil {
+			// 停止中のコンテナだけがつながったネットワークは、docker network prune などで消されうる。
+			// 消されたネットワークを指すコンテナは、作り直さないと起動できないので、そう案内する（26 章）
+			if exists, nerr := client.NetworkExists(docker.NetworkName(p.ContainerName)); nerr == nil && !exists {
+				return loref("領域を再展開できませんでした", "%s の結界（ネットワーク %s）が消されています。sigil stop してから、もう一度実行してください",
+					p.ContainerName, docker.NetworkName(p.ContainerName))
+			}
 			return loref("領域を再展開できませんでした", "%s を起動できませんでした: %w", p.ContainerName, err)
 		}
 	}
 	u.Enter(filepath.Base(p.Root))
+	return nil
+}
+
+// checkExistingContainer は、既存のコンテナに入る（またはフックを実行する）前に、今の sigil の配置で
+// 作られたものかを確かめる。どちらも docker ps で読んだもので確かめ、docker を呼び足さない。
+//   - layout が古い: 今は分けた共有のボリューム（sigil-claude など）がマウントされたままのことがある（21〜23 章）。
+//     layout 5 までは既定の bridge にいて、ほかのプロジェクトのコンテナと互いに届く（26 章）。
+//   - プロジェクトごとのネットワーク以外にもつながっている: ホストで docker network connect されたなど。
+//     既定の bridge や別のプロジェクトのネットワークにいると、公開していないポートに互いに届く（26 章）。
+//
+// 既存のコンテナのマウントやネットワークは、作り直さないと元に戻せないので、sigil stop を案内する。
+func checkExistingContainer(ci docker.Info, p project.Project) error {
+	if ci.Layout != docker.LayoutVersion {
+		return loref("旧き紋章の領域です", "%s は古い sigil で作られています。sigil stop してから、もう一度実行してください", p.ContainerName)
+	}
+	if !ci.OnlyProjectNetwork(p.ContainerName) {
+		// ネットワークの名前は、ホストで誰かが作ったものでありうるので、表示の前にエスケープする
+		return loref("領域の結界が乱れています", "%s は、このプロジェクトのネットワーク %s 以外にもつながっています（%s）。sigil stop してから、もう一度実行してください",
+			p.ContainerName, docker.NetworkName(p.ContainerName), ui.EscapeLine(ci.Networks))
+	}
 	return nil
 }
 

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	"github.com/FrontWorksDev/sigil/internal/runner"
 )
@@ -75,45 +74,14 @@ func (c Client) EnsureVolumes(container, projectRoot string) error {
 	return nil
 }
 
-// VolumeExists は、名前が完全に一致するボリュームがあるかを返す。
-//
-// docker volume inspect は、ボリュームがないときも docker が使えないときも失敗するので、
-// あるかどうかの判定には使わない（失敗を「ない」とすると、Docker Desktop が止まっているときに作りに行く）。
-// docker volume ls なら、なければ成功して何も出さず、docker の異常は終了コードで分かる。
-// name= の絞り込みは部分一致なので、行ごとに完全一致を比べる。
+// VolumeExists は、名前が完全に一致するボリュームがあるかを返す（resourceExists）。
 func (c Client) VolumeExists(name string) (bool, error) {
-	var out bytes.Buffer
-	args := []string{"volume", "ls", "--filter", "name=" + name, "--format", "{{.Name}}"}
-	if err := c.R.Run("docker", args, runner.Opts{Stdout: &out}); err != nil {
-		return false, fmt.Errorf("docker に接続できません。Docker Desktop が起動しているか確認してください（%w）", err)
-	}
-	for _, line := range strings.Split(out.String(), "\n") {
-		if line == name {
-			return true, nil
-		}
-	}
-	return false, nil
+	return c.resourceExists("volume", name)
 }
 
-// VolumeProject は、ボリュームのラベル sigil.project の値を返す。ラベルがなければ ok は false。
-//
-// 値は余白を取り除かずに返す。呼ぶ側はプロジェクトのパスとバイトの完全一致で比べること。
-// 末尾が空白・改行のパスと、それがないパスを同じものとみなすと、別のプロジェクトのボリュームを
-// このプロジェクトのものとして使ったり消したりしうる（docker volume ls --filter label= は値の余白を
-// 取り除くので、選ぶのにも使わない）。
+// VolumeProject は、ボリュームのラベル sigil.project の値を返す（resourceProject）。ラベルがなければ ok は false。
 func (c Client) VolumeProject(name string) (value string, ok bool, err error) {
-	var out bytes.Buffer
-	args := []string{"volume", "inspect", "--format", "{{json .Labels}}", name}
-	if err := c.R.Run("docker", args, runner.Opts{Stdout: &out}); err != nil {
-		return "", false, fmt.Errorf("ボリューム %s のラベルを読めません（%w）", name, err)
-	}
-	var labels map[string]string
-	// JSON の外側の改行（docker の出力の末尾）だけを除く。値の中の余白は JSON の文字列の中にあるので残る
-	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &labels); err != nil {
-		return "", false, fmt.Errorf("ボリューム %s のラベルを読めません（%w）", name, err)
-	}
-	value, ok = labels[ProjectLabel]
-	return value, ok, nil
+	return c.resourceProject("volume", "ボリューム", name)
 }
 
 // CreateVolume は、ラベル sigil.project=<projectRoot> を付けてボリュームを作る。

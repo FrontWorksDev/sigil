@@ -169,7 +169,7 @@ sigil             # シェル（開発サーバーなど）
 ~/.config/sigil/claude/
   CLAUDE.md                      全体の指示
   .claude/skills/<名前>/SKILL.md  skills
-  managed-settings.json          プラグイン（MCP サーバーはプラグインから）
+  managed-settings.json          プラグイン（MCP サーバーはプラグインから）、ステータスライン
 ```
 
 ```json
@@ -192,6 +192,23 @@ sigil             # シェル（開発サーバーなど）
   - hooks・MCP サーバーの `command` は、絶対パス（`/usr/local/bin/...`）で書く。PATH の先頭の `~/.local/bin` や `~/go/bin` には、そのプロジェクトのコードが置けます。ただし、`npx` のように `#!/usr/bin/env node` で始まるものは、中で `node` を PATH から探すので、絶対パスにしても、そのプロジェクトのコードが置いた `node` が動きえます（ほかのプロジェクトには広がりません）。
   - マーケットプレイスや MCP サーバーの場所に、ローカルのパスを書かない（GitHub などの取得元にする）。
   - `permissions.defaultMode` を `bypassPermissions` にしたり、広い `allow` を書いたりしない。信頼できないリポジトリを含む、全プロジェクトに効きます。
+
+**ステータスライン**は、`managed-settings.json` に次のように書くと、全プロジェクトで出ます。
+
+```json
+{
+  "statusLine": { "type": "command", "command": "/usr/local/bin/sigil-check statusline" }
+}
+```
+
+```
+proj | 🤖Opus 5.5 | 🔖v2.1.337 | SES ▰▰▱▱▱▱▱▱▱▱ 24% · WK ▰▰▰▰▱▱▱▱▱▱ 41%
+```
+
+- 左から、プロジェクト名、モデル、Claude Code の版、5 時間（SES）と週間（WK）のリミットの使用量です（実際には色が付きます）。リミットは、50% 以上で ⚠️、80% 以上で 🔥 が付きます。サブスクリプションでログインしていて、そのセッションで最初の応答が返ったあとにだけ出ます。
+- 現在のディレクトリは出しません。
+- コマンドは、必ず `/usr/local/bin/sigil-check` と絶対パスで書いてください。ステータスラインは画面の更新のたびに実行されます。PATH の先頭の `~/.local/bin` などや、`~/.claude`・`/workspace` の中のスクリプトは、そのプロジェクトのコードが書き換えられるので、呼ばないでください。
+- **`statusLine` を書く前に、`sigil build` でイメージを新しくしてください。** 古いイメージの sigil-check は `statusline` を知らず、画面の更新のたびに点検をまるごと実行します（GitHub のトークンを渡していれば GitHub への問い合わせも毎回行い、表示も崩れます）。`sigil build` のあと、各プロジェクトで `sigil stop` して入り直してください。
 
 **ログイン**は、プロジェクトごとにし直さずに済むよう、トークンを全体設定から渡します。
 

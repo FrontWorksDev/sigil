@@ -27,12 +27,32 @@ const (
 	statusInputMax = 64 << 10
 
 	statusProjectMax = 40
-	statusModelMax   = 40
+	statusModelMax   = 15
 	statusVersionMax = 20
+
+	// statusGaugeSteps は、リミットのゲージの段の数。
+	statusGaugeSteps = 10
 )
 
-// statusSep は項目の区切り。
-const statusSep = " │ "
+// 見た目は、利用者がホストで使っているステータスラインに合わせる（設計書 27 章）。
+// 色とアイコンは sigil-check が出す固定の文字で、外から来る値は clean を通してからこの間に挟む
+// （値の中に ESC は残らないので、値から色や端末の動きを変えることはできない）。
+const (
+	ansiCyan    = "\033[96m" // プロジェクト名
+	ansiGreen   = "\033[92m" // モデル
+	ansiMagenta = "\033[95m" // 版
+	ansiRed     = "\033[91m" // リミット（80% 以上）
+	ansiOrange  = "\033[33m" // リミット
+	ansiGray    = "\033[90m" // 区切り
+	ansiDim     = "\033[2m"  // 全体を少し暗く
+	ansiReset   = "\033[0m"
+)
+
+// statusSep は項目の区切り、statusRateSep は 5 時間と週間のリミットの間の区切り。
+const (
+	statusSep     = " " + ansiGray + "|" + ansiReset + " "
+	statusRateSep = " " + ansiGray + "·" + ansiReset + " "
+)
 
 // statusInput は、使う項目だけを取り出す。used_percentage は json.RawMessage で受け、自分で数値として読む
 // （any で受けると、float64 に収まらない数（1e400）が、エラーと一緒に 0 として入り、0% と出てしまうため）。
@@ -96,21 +116,46 @@ func statusline(r io.Reader, w io.Writer) {
 func statusLine(in statusInput) string {
 	var items []string
 	if p := projectName(in.Workspace.ProjectDir); p != "" {
-		items = append(items, p)
+		items = append(items, ansiCyan+p+ansiReset)
 	}
 	if m := clean(in.Model.DisplayName, statusModelMax); m != "" {
-		items = append(items, m)
+		items = append(items, ansiGreen+"🤖"+m+ansiReset)
 	}
 	if v := clean(in.Version, statusVersionMax); v != "" {
-		items = append(items, "v"+v)
+		items = append(items, ansiMagenta+"🔖v"+v+ansiReset)
 	}
+	var rates []string
 	if p, ok := percentage(in.RateLimits.FiveHour.UsedPercentage); ok {
-		items = append(items, "5h "+p)
+		rates = append(rates, gauge("SES", p))
 	}
 	if p, ok := percentage(in.RateLimits.SevenDay.UsedPercentage); ok {
-		items = append(items, "7d "+p)
+		rates = append(rates, gauge("WK", p))
 	}
-	return strings.Join(items, statusSep)
+	if len(rates) > 0 {
+		items = append(items, strings.Join(rates, statusRateSep))
+	}
+	if len(items) == 0 {
+		return ""
+	}
+	return ansiDim + strings.Join(items, statusSep) + ansiReset
+}
+
+// gauge は、リミットの使用量を「SES ▰▰▱▱▱▱▱▱▱▱ 24%」の形にする。50% 以上で ⚠️、80% 以上で 🔥 と赤を付ける。
+// pct は percentage が返した 0〜100 の整数。
+func gauge(label string, pct int) string {
+	filled := (pct + 5) / statusGaugeSteps // 段の数は四捨五入（ホストの設定と同じ）
+	if filled > statusGaugeSteps {
+		filled = statusGaugeSteps
+	}
+	color, icon := ansiOrange, ""
+	switch {
+	case pct >= 80:
+		color, icon = ansiRed, "🔥 "
+	case pct >= 50:
+		icon = "⚠️ "
+	}
+	bar := strings.Repeat("▰", filled) + strings.Repeat("▱", statusGaugeSteps-filled)
+	return fmt.Sprintf("%s%s%s %s %d%%%s", color, icon, label, bar, pct, ansiReset)
 }
 
 // projectName は、プロジェクトのフォルダの最後の段（コンテナでは /workspace/<フォルダ名>）。
@@ -125,18 +170,18 @@ func projectName(dir string) string {
 	return clean(base, statusProjectMax)
 }
 
-// percentage は、0〜100 の数値なら整数に切り捨てた "42%" を返す。それ以外（文字列、null、範囲外）は出さない。
+// percentage は、0〜100 の数値なら整数に切り捨てて返す。それ以外（文字列、null、範囲外）は出さない。
 // 丸めると 99.5 が 100% になり、まだ上限に達していないのに止められたように見えるので、切り捨てる。
 //
 // raw は Unmarshal が構文を確かめたあとの 1 つの JSON の値。数値（先頭が - か数字）のときだけ ParseFloat で読む
 // （JSON の数値の書き方は ParseFloat が受け付ける範囲に収まる。float64 に収まらなければ ErrRange で出さない）。
-func percentage(raw json.RawMessage) (string, bool) {
+func percentage(raw json.RawMessage) (int, bool) {
 	if len(raw) == 0 || (raw[0] != '-' && (raw[0] < '0' || raw[0] > '9')) {
-		return "", false
+		return 0, false
 	}
 	f, err := strconv.ParseFloat(string(raw), 64)
 	if err != nil || f < 0 || f > 100 {
-		return "", false
+		return 0, false
 	}
-	return fmt.Sprintf("%d%%", int(math.Floor(f))), true
+	return int(math.Floor(f)), true
 }

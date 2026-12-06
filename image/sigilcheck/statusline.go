@@ -2,9 +2,12 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"math"
 	"path"
+	"strconv"
 	"strings"
 )
 
@@ -31,8 +34,12 @@ const (
 // statusSep は項目の区切り。
 const statusSep = " │ "
 
-// statusInput は、使う項目だけを取り出す。used_percentage は any で受け、数値のときだけ使う
-// （型を決めると、文字列が来たときに入力全体の読み込みが失敗し、ほかの項目まで出なくなるため）。
+// statusInput は、使う項目だけを取り出す。used_percentage は json.RawMessage で受け、自分で数値として読む
+// （any で受けると、float64 に収まらない数（1e400）が、エラーと一緒に 0 として入り、0% と出てしまうため）。
+//
+// encoding/json は項目名の大文字と小文字を区別せず（"VERSION" でも Version が埋まる）、同じ名前が
+// 2 つあれば後のものが勝つ。この JSON を作るのは Claude Code で、プロジェクトのコードが入力を作る
+// 経路はないので、受け入れる（どの値も clean を通し、表示にしか使わない。設計書 27 章）。
 type statusInput struct {
 	Model struct {
 		DisplayName string `json:"display_name"`
@@ -48,7 +55,7 @@ type statusInput struct {
 }
 
 type statusWindow struct {
-	UsedPercentage any `json:"used_percentage"`
+	UsedPercentage json.RawMessage `json:"used_percentage"`
 }
 
 // statuslineSafe は statusline を実行し、想定外の panic では何も出さずに終了コード 1 を返す
@@ -69,9 +76,16 @@ func statusline(r io.Reader, w io.Writer) {
 	if err != nil || len(data) > statusInputMax {
 		return
 	}
+	// 型の違う項目（*json.UnmarshalTypeError）は、その項目だけを飛ばし、読めた項目で表示を続ける
+	// （encoding/json は型の違いがあっても最後まで読み、読めた項目を埋めてから最初の型の違いを返す）。
+	// Claude Code の版が上がって 1 つの項目の型が変わっても、行がまるごと消えないようにするため。
+	// 構文の誤りなど、ほかのエラーは何も埋めずに返るので、何も出さない。
 	var in statusInput
 	if err := json.Unmarshal(data, &in); err != nil {
-		return
+		var typeErr *json.UnmarshalTypeError
+		if !errors.As(err, &typeErr) {
+			return
+		}
 	}
 	if line := statusLine(in); line != "" {
 		fmt.Fprintln(w, line)
@@ -111,11 +125,18 @@ func projectName(dir string) string {
 	return clean(base, statusProjectMax)
 }
 
-// percentage は、0〜100 の数値なら整数に丸めた "42%" を返す。それ以外（文字列、null、範囲外）は出さない。
-func percentage(v any) (string, bool) {
-	f, ok := v.(float64)
-	if !ok || f < 0 || f > 100 {
+// percentage は、0〜100 の数値なら整数に切り捨てた "42%" を返す。それ以外（文字列、null、範囲外）は出さない。
+// 丸めると 99.5 が 100% になり、まだ上限に達していないのに止められたように見えるので、切り捨てる。
+//
+// raw は Unmarshal が構文を確かめたあとの 1 つの JSON の値。数値（先頭が - か数字）のときだけ ParseFloat で読む
+// （JSON の数値の書き方は ParseFloat が受け付ける範囲に収まる。float64 に収まらなければ ErrRange で出さない）。
+func percentage(raw json.RawMessage) (string, bool) {
+	if len(raw) == 0 || (raw[0] != '-' && (raw[0] < '0' || raw[0] > '9')) {
 		return "", false
 	}
-	return fmt.Sprintf("%.0f%%", f), true
+	f, err := strconv.ParseFloat(string(raw), 64)
+	if err != nil || f < 0 || f > 100 {
+		return "", false
+	}
+	return fmt.Sprintf("%d%%", int(math.Floor(f))), true
 }

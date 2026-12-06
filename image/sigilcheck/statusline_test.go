@@ -26,7 +26,7 @@ func TestStatuslineAll(t *testing.T) {
 	if code != 0 {
 		t.Errorf("終了コード = %d, want 0", code)
 	}
-	want := "proj │ Opus 5.5 │ v2.1.337 │ 5h 24% │ 7d 41%\n"
+	want := "proj │ Opus 5.5 │ v2.1.337 │ 5h 23% │ 7d 41%\n"
 	if got != want {
 		t.Errorf("出力 = %q, want %q", got, want)
 	}
@@ -56,7 +56,7 @@ func TestStatuslineOneWindow(t *testing.T) {
 
 func TestStatuslineBadPercentage(t *testing.T) {
 	// 0〜100 の数値でなければ出さない（分からないものは出さない）
-	for _, v := range []string{`-1`, `100.1`, `"50"`, `null`, `true`, `{}`} {
+	for _, v := range []string{`-1`, `100.1`, `"50"`, `null`, `true`, `{}`, `[50]`, `1e400`, `-1e400`} {
 		in := `{"version":"1","rate_limits":{"five_hour":{"used_percentage":` + v + `}}}`
 		got, code := runStatusline(t, in)
 		if code != 0 {
@@ -73,6 +73,43 @@ func TestStatuslineEdgePercentage(t *testing.T) {
 	got, _ := runStatusline(t, in)
 	if want := "5h 0% │ 7d 100%\n"; got != want {
 		t.Errorf("出力 = %q, want %q", got, want)
+	}
+}
+
+func TestStatuslinePercentageFloor(t *testing.T) {
+	// 切り捨てる。本当に上限に達するまで 100% を出さない（99.5 を 100% と見せない）
+	tests := []struct{ v, want string }{
+		{"99.5", "5h 99%\n"},
+		{"99.99", "5h 99%\n"},
+		{"24.5", "5h 24%\n"},
+		{"0.5", "5h 0%\n"},
+		{"7", "5h 7%\n"},
+	}
+	for _, tt := range tests {
+		got, _ := runStatusline(t, `{"rate_limits":{"five_hour":{"used_percentage":`+tt.v+`}}}`)
+		if got != tt.want {
+			t.Errorf("%s: 出力 = %q, want %q", tt.v, got, tt.want)
+		}
+	}
+}
+
+func TestStatuslineKeepsOtherFieldsOnTypeMismatch(t *testing.T) {
+	// 型の違う項目があっても、読めたほかの項目は出す（Claude Code の版が上がって型が変わったときなど）
+	tests := []struct{ in, want string }{
+		{`{"model":"x","version":"1"}`, "v1\n"},
+		{`{"version":2,"model":{"display_name":"Opus"}}`, "Opus\n"},
+		{`{"version":"2.2","model":{"display_name":"Opus"},"rate_limits":{"five_hour":{"used_percentage":1e400}}}`, "Opus │ v2.2\n"},
+		{`{"rate_limits":[1],"version":"1"}`, "v1\n"},
+		{`{"workspace":{"project_dir":["a"]},"rate_limits":{"seven_day":{"used_percentage":3}}}`, "7d 3%\n"},
+	}
+	for _, tt := range tests {
+		got, code := runStatusline(t, tt.in)
+		if got != tt.want {
+			t.Errorf("%s: 出力 = %q, want %q", tt.in, got, tt.want)
+		}
+		if code != 0 {
+			t.Errorf("%s: 終了コード = %d", tt.in, code)
+		}
 	}
 }
 
@@ -128,7 +165,7 @@ func TestStatuslineProjectName(t *testing.T) {
 
 func TestStatuslineBadInput(t *testing.T) {
 	// 壊れた入力では何も出さない（ステータスラインが空になるだけ）。panic しない
-	for _, in := range []string{"", "not json", "[]", `"str"`, `{"model":"x"}`, `{"rate_limits":[1]}`} {
+	for _, in := range []string{"", "not json", "[]", `"str"`, `{"model":"x"}`, `{"rate_limits":[1]}`, `{"version":"1"`, `{"version":"1"} trailing`} {
 		got, code := runStatusline(t, in)
 		if got != "" {
 			t.Errorf("%q: 出力 = %q, want 空", in, got)

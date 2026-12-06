@@ -22,6 +22,10 @@ import (
 )
 
 func main() {
+	// statusline は Claude Code のステータスライン（設計書 27 章）。点検とは別の動きで、何も確かめない
+	if len(os.Args) > 1 && os.Args[1] == "statusline" {
+		os.Exit(statuslineSafe(os.Stdin, os.Stdout))
+	}
 	os.Exit(runSafe(os.Stdout, realSys(), colorEnabled()))
 }
 

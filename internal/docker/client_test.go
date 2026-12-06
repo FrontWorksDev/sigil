@@ -87,7 +87,7 @@ func TestInspectStates(t *testing.T) {
 func TestInspectArgs(t *testing.T) {
 	f := &fakeRunner{}
 	Client{R: f}.Inspect("c")
-	want := []string{"ps", "-a", "--filter", "name=c", "--format", "{{.Names}}\t{{.State}}\t{{.Label \"sigil.layout\"}}\t{{.Label \"sigil.claude\"}}\t{{.Label \"sigil.git\"}}"}
+	want := []string{"ps", "-a", "--filter", "name=c", "--format", "{{.Names}}\t{{.State}}\t{{.Label \"sigil.layout\"}}\t{{.Label \"sigil.claude\"}}\t{{.Label \"sigil.git\"}}\t{{.Networks}}"}
 	if f.calls[0].name != "docker" || !reflect.DeepEqual(f.calls[0].args, want) {
 		t.Errorf("argv = %v", f.calls[0])
 	}
@@ -292,6 +292,38 @@ func TestInfoGitLabel(t *testing.T) {
 		info, err := Client{R: f}.Info("c")
 		if err != nil || info.State != Running || info.Git != want {
 			t.Errorf("%q → (%+v, %v)", out, info, err)
+		}
+	}
+}
+
+// つながっているネットワークも docker ps で一緒に読む（26 章）。
+func TestInfoNetworks(t *testing.T) {
+	cases := map[string]string{
+		"c\trunning\t6\t\t1\tc-net\n":        "c-net",
+		"c\trunning\t6\t\t1\tbridge,c-net\n": "bridge,c-net",
+		"c\trunning\t6\t\t1\t\n":             "",
+		"c\trunning\t5\t\t1\n":               "",
+	}
+	for out, want := range cases {
+		f := &fakeRunner{responses: []response{{stdout: out}}}
+		info, err := Client{R: f}.Info("c")
+		if err != nil || info.State != Running || info.Git != "1" || info.Networks != want {
+			t.Errorf("%q → (%+v, %v)", out, info, err)
+		}
+	}
+}
+
+func TestOnlyProjectNetwork(t *testing.T) {
+	for nets, want := range map[string]bool{
+		"c-net":          true,
+		"":               false,
+		"bridge":         false,
+		"bridge,c-net":   false,
+		"c-net,other":    false,
+		"c-net-1a2b3c4d": false,
+	} {
+		if got := (Info{Networks: nets}).OnlyProjectNetwork("c"); got != want {
+			t.Errorf("%q → %v, want %v", nets, got, want)
 		}
 	}
 }

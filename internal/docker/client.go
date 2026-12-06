@@ -40,6 +40,17 @@ type Info struct {
 	ClaudeShared string
 	// Git は sigil.git の値（"1" / "0"。このラベルより前に作ったコンテナでは空）。25 章
 	Git string
+	// Networks は、つながっているネットワークの名前（docker ps の {{.Networks}}。カンマ区切り）。26 章
+	Networks string
+}
+
+// OnlyProjectNetwork は、コンテナがプロジェクトごとのネットワーク（container の NetworkName）だけに
+// つながっているかを返す（26 章）。
+//
+// layout 6 で作ったコンテナでも、ホストで docker network connect されたり、既定の bridge に
+// つながれたりすると、ほかのプロジェクトのコンテナの、公開していないポートに届く。作り直しの案内を出すために使う。
+func (i Info) OnlyProjectNetwork(container string) bool {
+	return i.Networks == NetworkName(container)
 }
 
 // Info はコンテナの状態とラベルを返す。
@@ -51,15 +62,15 @@ type Info struct {
 func (c Client) Info(name string) (Info, error) {
 	var out bytes.Buffer
 	args := []string{"ps", "-a", "--filter", "name=" + name,
-		"--format", "{{.Names}}\t{{.State}}\t{{.Label \"" + LayoutLabel + "\"}}\t{{.Label \"" + ClaudeLabel + "\"}}\t{{.Label \"" + GitLabel + "\"}}"}
+		"--format", "{{.Names}}\t{{.State}}\t{{.Label \"" + LayoutLabel + "\"}}\t{{.Label \"" + ClaudeLabel + "\"}}\t{{.Label \"" + GitLabel + "\"}}\t{{.Networks}}"}
 	if err := c.R.Run("docker", args, runner.Opts{Stdout: &out}); err != nil {
 		return Info{}, fmt.Errorf("docker に接続できません。Docker Desktop が起動しているか確認してください（%w）", err)
 	}
 	for _, line := range strings.Split(out.String(), "\n") {
 		fields := strings.Split(line, "\t")
 		// name フィルタは部分一致なので、名前が完全に一致する行だけを見る。
-		// 神託のパスにタブはない（作成時に checkPrintable で確かめている）ので、列は 5 つまで
-		if len(fields) < 3 || len(fields) > 5 || fields[0] != name {
+		// 神託のパスにタブはない（作成時に checkPrintable で確かめている）。ネットワークの名前にもタブはないので、列は 6 つまで
+		if len(fields) < 3 || len(fields) > 6 || fields[0] != name {
 			continue
 		}
 		info := Info{State: Stopped, Layout: fields[2]}
@@ -69,8 +80,11 @@ func (c Client) Info(name string) (Info, error) {
 		if len(fields) >= 4 {
 			info.ClaudeShared = fields[3]
 		}
-		if len(fields) == 5 {
+		if len(fields) >= 5 {
 			info.Git = fields[4]
+		}
+		if len(fields) == 6 {
+			info.Networks = fields[5]
 		}
 		return info, nil
 	}

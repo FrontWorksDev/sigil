@@ -46,7 +46,7 @@ func TestRunArgsIsolation(t *testing.T) {
 		}
 	}
 	labels := flagValues(args, "--label")
-	for _, want := range []string{"sigil.project=/Users/k/src/proj", "sigil.layout=5"} {
+	for _, want := range []string{"sigil.project=/Users/k/src/proj", "sigil.layout=6"} {
 		if !slices.Contains(labels, want) {
 			t.Errorf("ラベル %s がない: %v", want, labels)
 		}

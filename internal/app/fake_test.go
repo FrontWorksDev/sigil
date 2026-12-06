@@ -202,6 +202,22 @@ func newEnv(t *testing.T) *testEnv {
 	// 既定: プロジェクトごとのボリュームはまだなく、作るとこのプロジェクトのラベルが付く
 	e.runner.on("docker volume ls", "", nil)
 	e.runner.on("docker volume inspect", labelsJSON(e.proj), nil)
+	// 既定: プロジェクトごとのネットワークもまだなく、作るとこのプロジェクトのラベルが付く（26 章）。
+	// つながっているコンテナはない
+	e.runner.on("docker network ls", "", nil)
+	// 作ったネットワークのラベルを、本物の docker のように読み返す（テストでプロジェクトのパスを変えても合うように）
+	e.runner.onFunc("docker network inspect", func() (string, error) {
+		root := e.proj
+		for _, c := range e.runner.find("docker network create") {
+			for _, a := range c.args {
+				if v, ok := strings.CutPrefix(a, "sigil.project="); ok {
+					root = v
+				}
+			}
+		}
+		return labelsJSON(root), nil
+	})
+	e.runner.on("docker ps -a --filter network=", "", nil)
 
 	e.d = Deps{
 		Runner:   e.runner,
@@ -286,7 +302,13 @@ func (e *testEnv) containerWithLabels(state, layout string, extra map[string]str
 	if !ok {
 		git = "1"
 	}
-	e.runner.on("docker ps -a --filter name=", e.name()+"\t"+state+"\t"+layout+"\t"+extra["sigil.claude"]+"\t"+git+"\n", nil)
+	// ネットワークは、指定がなければ今の sigil が作ったものと同じ、プロジェクトごとのものだけ（26 章）
+	nets, ok := extra["networks"]
+	if !ok {
+		nets = e.name() + "-net"
+	}
+	delete(extra, "networks")
+	e.runner.on("docker ps -a --filter name=", e.name()+"\t"+state+"\t"+layout+"\t"+extra["sigil.claude"]+"\t"+git+"\t"+nets+"\n", nil)
 	// 停止中のコンテナを起動する前に読むラベル（ro はなし）
 	labels := map[string]string{"sigil.layout": layout, "sigil.project": e.proj}
 	for k, v := range extra {

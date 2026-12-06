@@ -47,6 +47,10 @@ const (
 	sourceW = 12
 	// mountsNote は、写本の中も読めることの注意。.sigil の内容を混ぜない固定の文にする（画面を偽装させないため）。
 	mountsNote = "写本の中の .env なども、コンテナから読めます。"
+	// portsNote は、公開したポートには、ほかのプロジェクトの領域からも届くことの注意（26 章）。
+	// プロジェクトごとのネットワークに分けても、公開したポートは docker と Docker Desktop の仕組みで
+	// どのコンテナからも届き、sigil では塞げない。承認するときに知ってもらうため、固定の文で出す。
+	portsNote = "門は、ほかのプロジェクトの領域からも届きます。認証のないサービスは、使うときだけ開いてください。"
 )
 
 // refText は、参照先の表示（空なら直接書かれた値であることを示す）。
@@ -98,6 +102,9 @@ func (u *UI) contractPlain(v ContractView, files string) {
 	}
 	if len(v.Envs) == 0 && len(v.Ports) == 0 && len(v.Mounts) == 0 {
 		fmt.Fprintln(out, "       （なし）")
+	}
+	if len(v.Ports) > 0 {
+		fmt.Fprintln(out, "     "+portsNote)
 	}
 	if len(v.Mounts) > 0 {
 		fmt.Fprintln(out, "     "+mountsNote)
@@ -190,6 +197,9 @@ func (u *UI) contractBox(v ContractView, files string) {
 				lines = append(lines, wrapItem(first, "        ", EscapeLine(part), w, same)...)
 			}
 		}
+	}
+	if len(v.Ports) > 0 {
+		lines = append(lines, wrapItem("  ", "  ", portsNote, w, u.dim)...)
 	}
 	if len(v.Mounts) > 0 {
 		lines = append(lines, wrapItem("  ", "  ", mountsNote, w, u.dim)...)

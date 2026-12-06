@@ -768,7 +768,7 @@ func TestConcurrentCreateUsesContainerFromOtherPane(t *testing.T) {
 	created := false
 	e.runner.onFunc("docker ps -a --filter name=", func() (string, error) {
 		if created {
-			return e.name() + "\trunning\t" + curLayout + "\n", nil
+			return e.name() + "\trunning\t" + curLayout + "\t\t1\t" + e.name() + "-net\n", nil
 		}
 		return "", nil
 	})

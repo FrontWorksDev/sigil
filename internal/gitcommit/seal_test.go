@@ -44,7 +44,7 @@ func gitOut(t *testing.T, g Git, args ...string) string {
 func TestSealCommitsSnapshotNotWorktree(t *testing.T) {
 	root, g, r, s := sealSetup(t, nil, func(root string) { write(t, root, "a.txt", "two\n") })
 	write(t, root, "a.txt", "tampered\n")
-	c, err := Seal(g, r, s, "msg", nil, io.Discard)
+	c, err := Seal(g, r, s, "msg", nil, false, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestSealCommitsSnapshotNotWorktree(t *testing.T) {
 
 func TestSealMessageExact(t *testing.T) {
 	_, g, r, s := sealSetup(t, nil, func(root string) { write(t, root, "a.txt", "two\n") })
-	if _, err := Seal(g, r, s, "feat: x\n\n# keep", nil, io.Discard); err != nil {
+	if _, err := Seal(g, r, s, "feat: x\n\n# keep", nil, false, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	got := strings.TrimSuffix(gitOut(t, g, "log", "-1", "--format=%B"), "\n")
@@ -93,7 +93,7 @@ func TestSealInitialCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Cleanup()
-	c, err := Seal(g, r, s, "first", nil, io.Discard)
+	c, err := Seal(g, r, s, "first", nil, false, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestSealMovedHead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = Seal(g, r, s, "msg", nil, io.Discard)
+	_, err = Seal(g, r, s, "msg", nil, false, io.Discard)
 	if !errors.Is(err, ErrMoved) {
 		t.Fatalf("err = %v, want ErrMoved", err)
 	}
@@ -136,7 +136,7 @@ func TestSealKeepsOtherStaged(t *testing.T) {
 		write(t, root, "b.txt", "bee\n")
 	})
 	gitOut(t, g, "add", "b.txt")
-	if _, err := Seal(g, r, s, "msg", []string{"a.txt"}, io.Discard); err != nil {
+	if _, err := Seal(g, r, s, "msg", []string{"a.txt"}, false, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.TrimSpace(gitOut(t, g, "diff", "--cached", "--name-only")); got != "b.txt" {
@@ -151,7 +151,7 @@ func TestSealResetLiteral(t *testing.T) {
 		write(t, root, "ab.txt", "glob\n")
 	})
 	gitOut(t, g, "add", "ab.txt")
-	if _, err := Seal(g, r, s, "msg", []string{"a[b].txt"}, io.Discard); err != nil {
+	if _, err := Seal(g, r, s, "msg", []string{"a[b].txt"}, false, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.TrimSpace(gitOut(t, g, "diff", "--cached", "--name-only")); got != "ab.txt" {
@@ -182,7 +182,7 @@ func TestSealMessageFileIgnoredAndStaged(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Cleanup)
-	if _, err := Seal(g, r, s, "msg", nil, io.Discard); err != nil {
+	if _, err := Seal(g, r, s, "msg", nil, false, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if got := gitOut(t, g, "show", "HEAD:"+MessageFile); got != "old\n" {
@@ -217,7 +217,7 @@ func TestSealDoesNotRunHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Cleanup()
-	if _, err := Seal(g, r, s, "msg", nil, io.Discard); err != nil {
+	if _, err := Seal(g, r, s, "msg", nil, false, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(mark); err == nil {
@@ -244,7 +244,7 @@ func TestSealInitialCommitRace(t *testing.T) {
 	defer s.Cleanup()
 	commitAll(t, g, "raced")
 	raced := strings.TrimSpace(gitOut(t, g, "rev-parse", "HEAD"))
-	_, err = Seal(g, r, s, "msg", nil, io.Discard)
+	_, err = Seal(g, r, s, "msg", nil, false, io.Discard)
 	if !errors.Is(err, ErrMoved) {
 		t.Fatalf("err = %v, want ErrMoved", err)
 	}

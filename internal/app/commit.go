@@ -132,7 +132,16 @@ func commitCmd(d Deps, u *ui.UI, p project.Project, cwd string, args []string) e
 	}
 
 	// 8. 刻印。署名の問い合わせ（pinentry など）が端末に出ることがあるので、描画しない。
-	commit, err := gitcommit.Seal(g, r, s, msg, pathspec, d.Stderr)
+	// commit-tree は commit.gpgSign を読まないので、sigil が読んで -S を付ける。
+	sign, err := gitcommit.SignEnabled(g)
+	if err != nil {
+		return lore("刻印できません", err)
+	}
+	if sign {
+		// 1Password などの承認の画面が出て、承認されるまで止まる。何も出さないと固まって見えるので、先に伝える。
+		info(d, "コミットに署名します（commit.gpgSign）。1Password などの承認の画面が出たら、承認してください")
+	}
+	commit, err := gitcommit.Seal(g, r, s, msg, pathspec, sign, d.Stderr)
 	if commit == "" {
 		return commitErr(err)
 	}
@@ -243,6 +252,9 @@ func commitErr(err error) error {
 	case errors.Is(err, gitcommit.ErrMoved):
 		// ErrMoved の文言が説明と対処を兼ねているので、そのまま 2 行目にする
 		return lore("刻印は果たされませんでした", err)
+	case errors.Is(err, gitcommit.ErrSign):
+		// git の詳細（Escape 済み）は err に含まれ、標準エラーにも流れている
+		return lore("刻印は果たされませんでした", fmt.Errorf("%w。承認してから、もう一度実行してください", err))
 	}
 	return lore("刻印できません", err)
 }

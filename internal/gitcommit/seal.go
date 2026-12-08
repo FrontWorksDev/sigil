@@ -5,10 +5,36 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/FrontWorksDev/sigil/internal/ui"
 )
 
 // ErrMoved は、確認のあいだにブランチが別の場所へ進んだとき。
 var ErrMoved = errors.New("別の場所で刻印されたようです。もう一度実行してください")
+
+// ErrSign は、署名を求められていて、commit-tree が失敗したとき（承認を拒んだ、時間切れなど）。
+// ブランチは動かしていない。
+var ErrSign = errors.New("署名できなかったので、コミットしていません")
+
+// SignEnabled は、リポジトリから見た commit.gpgSign（全体・リポジトリの設定）を読む。
+// commit-tree は commit.gpgSign を読まない（git commit だけが読む）ので、sigil が読んで -S を付ける。
+// 未設定は false。真偽値として読めない値はエラーにする（git commit も失敗するので、黙って署名なしにしない）。
+// 鍵・形式・署名のプログラム（user.signingKey、gpg.format、gpg.ssh.program など）は git に読ませる。
+// 作業ツリーの中から読まれる設定は Inspect で拒否済みなので、ここで読むのは利用者が書いた設定だけ。
+func SignEnabled(g Git) (bool, error) {
+	out, err := g.Out(nil, "config", "--type=bool", "--default=false", "--get", "commit.gpgSign")
+	if err != nil {
+		return false, err
+	}
+	switch v := strings.TrimSpace(out); v {
+	case "true":
+		return true, nil
+	case "false":
+		return false, nil
+	default:
+		return false, fmt.Errorf("commit.gpgSign を真偽値として読めません（%s）", ui.EscapeLine(v))
+	}
+}
 
 // Seal は、確定した tree をコミットにして、ブランチを進める。
 // ホストの git のフックは動かさない（SafeConfig で無効）。コンテナが書いたフックを
@@ -17,6 +43,8 @@ var ErrMoved = errors.New("別の場所で刻印されたようです。もう�
 //
 // message は末尾に改行を含まない（正規化済み）前提で、Seal が改行を 1 つ足す。
 // stderr は commit-tree の標準エラーの流し先（端末。テストでは差し替える）。
+// sign が true なら commit-tree に -S を付ける（鍵は指定せず、git が user.signingKey などを読む）。
+// 署名に失敗したら ErrSign を返し、ブランチも本物の index も動かさない。
 //
 // 最後の本物の index の reset が、update-ref の成功のあとに失敗したときは、
 // コミットの id とエラーの両方を返す。コミットは既にできているので、呼び出し側は
@@ -25,15 +53,21 @@ var ErrMoved = errors.New("別の場所で刻印されたようです。もう�
 // 残る競合: Snapshot のあとにブランチを切り替えられると、r.Branch は古いブランチのままなので、
 // 古いブランチに刻印される（HEAD の指す先は見ない）。update-ref は r.Branch と旧値だけを
 // 見るため、別のブランチを壊すことはないが、切り替えた先には刻印されない。
-func Seal(g Git, r Repo, s Snapshot, message string, pathspec []string, stderr io.Writer) (string, error) {
+func Seal(g Git, r Repo, s Snapshot, message string, pathspec []string, sign bool, stderr io.Writer) (string, error) {
 	args := []string{"commit-tree", s.Tree}
 	if r.Head != "" {
 		args = append(args, "-p", r.Head)
+	}
+	if sign {
+		args = append(args, "-S")
 	}
 	args = append(args, "-F", "-")
 	// 署名の問い合わせは端末に出す必要があるので、標準エラーだけつなぐ。
 	out, err := g.Interactive(strings.NewReader(message+"\n"), stderr, args...)
 	if err != nil {
+		if sign {
+			return "", fmt.Errorf("%w（%s）", ErrSign, err.Error())
+		}
 		return "", err
 	}
 	commit := strings.TrimSpace(out)

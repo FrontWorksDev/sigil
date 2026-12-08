@@ -19,7 +19,7 @@ func newRepo(t *testing.T) (string, Git) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g := Git{R: runner.Exec{}, Root: root, Env: []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1"}}
+	g := Git{R: runner.Exec{}, Root: root, Env: []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "LC_ALL=C", "LANGUAGE="}}
 	run := func(args ...string) {
 		t.Helper()
 		if _, err := g.Out(nil, args...); err != nil {

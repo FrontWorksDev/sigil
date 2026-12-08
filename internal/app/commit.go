@@ -79,10 +79,22 @@ func commitCmd(d Deps, u *ui.UI, p project.Project, cwd string, args []string) e
 		return err
 	}
 	g := gitcommit.Git{R: d.Runner, Root: p.Root}
+	// git は -C <root> で動くので、PATH の相対パスや空の項目はプロジェクトの中から探される。
+	// コンテナが置いたプログラムを、署名・push の ssh・filter としてホストで起動されないよう、
+	// それらとプロジェクトの中を指す項目を外した PATH を渡す。PATH がなければ、git の既定に任せる。
+	if path, ok := d.LookupEnv("PATH"); ok {
+		g.Env = []string{"PATH=" + gitcommit.SafePath(path, p.Root)}
+	}
 	// 2. 拒否する条件（作業ツリーの中から読まれる設定、.git の形、進行中の操作、LFS、フックの場所）
 	r, err := gitcommit.Inspect(g)
 	if err != nil {
 		return commitErr(err)
+	}
+	// commit-tree は commit.gpgSign を読まないので、sigil が読んで -S を付ける。値がおかしいときに、
+	// フックと確認のあとで止まらないよう、ここで読む（Inspect のあとなので、読むのは利用者の設定だけ）。
+	sign, err := gitcommit.SignEnabled(g)
+	if err != nil {
+		return lore("刻印できません", err)
 	}
 	hooks, err := gitcommit.FindHooks(r)
 	if err != nil {
@@ -132,7 +144,11 @@ func commitCmd(d Deps, u *ui.UI, p project.Project, cwd string, args []string) e
 	}
 
 	// 8. 刻印。署名の問い合わせ（pinentry など）が端末に出ることがあるので、描画しない。
-	commit, err := gitcommit.Seal(g, r, s, msg, pathspec, d.Stderr)
+	if sign {
+		// 1Password などの承認の画面が出て、承認されるまで止まる。何も出さないと固まって見えるので、先に伝える。
+		info(d, "コミットに署名します（commit.gpgSign）。1Password などの承認の画面が出たら、承認してください")
+	}
+	commit, err := gitcommit.Seal(g, r, s, msg, pathspec, sign, d.Stderr)
 	if commit == "" {
 		return commitErr(err)
 	}
@@ -243,6 +259,10 @@ func commitErr(err error) error {
 	case errors.Is(err, gitcommit.ErrMoved):
 		// ErrMoved の文言が説明と対処を兼ねているので、そのまま 2 行目にする
 		return lore("刻印は果たされませんでした", err)
+	case errors.Is(err, gitcommit.ErrSign):
+		// git の詳細は標準エラーに流れているので、ここでは繰り返さない。承認を拒んだのか、
+		// 設定の誤りなのかは sigil には分からないので、両方の対処を示す。
+		return lore("刻印は果たされませんでした", fmt.Errorf("%w。承認を拒んだときは、承認してからもう一度実行してください。上の git のエラーが設定の誤り（user.signingKey、gpg.format など）なら、設定を直してください", err))
 	}
 	return lore("刻印できません", err)
 }

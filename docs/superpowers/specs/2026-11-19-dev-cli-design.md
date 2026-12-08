@@ -617,7 +617,7 @@ git -C <root> -c core.hooksPath=/dev/null -c core.fsmonitor=false -c submodule.r
 - `commit-tree` / `update-ref` はフックを実行しないが、ほかの呼び出しのため、それでも付ける（`-c` は子の git にも引き継がれる）。
 - 差分の表示は `--no-color --no-ext-diff --no-textconv -z` で取る。textconv と外部の diff は、コンテナが書いた内容をホストのプログラムで処理することになるため。ファイル名は `-z` で読み、git による引用（`core.quotePath`）に頼らず、sigil が処理する。
 - `commit-tree` は `commit.gpgSign` を読まない（`git commit` だけが読む）。そこで sigil が刻印の直前に `git config --type=bool --default=false --get commit.gpgSign` を読み、true なら `commit-tree` に `-S` だけを付ける。鍵・形式・署名のプログラム（`user.signingKey`、`gpg.format`、`gpg.ssh.program` など）は指定せず、`-c` でも上書きせず、利用者の設定のまま git に読ませる。真偽値として読めない値は、黙って署名なしにせず、エラーで止める。読むのは 2 の確かめ（`Inspect`）の直後で、フックを動かす前・確認を聞く前（値がおかしいときに、フックと確認を無駄にしないため）。
-- ホストの git には、PATH から空の項目・相対パス・プロジェクトの中を指す項目（リンクを解いた先も見る）を外したものを渡す。git は `-C <root>` で動くので、相対パスや空の項目はプロジェクトの中から探され、コンテナが置いたプログラムが、署名のプログラム（`ssh-keygen`・`gpg`）、push の `ssh`、filter のコマンドとしてホストで動いてしまう。sigil 自身が git を探すときは、Go の `exec.LookPath` が相対パスの結果を拒否する。
+- ホストの git には、PATH から空の項目・相対パス・プロジェクトの中を指す項目（リンクを解いた先も見る）を外したものを渡す。git は `-C <root>` で動くので、相対パスや空の項目はプロジェクトの中から探され、コンテナが置いたプログラムが、署名のプログラム（`ssh-keygen`・`gpg`）、push の `ssh`、filter のコマンドとしてホストで動いてしまう。sigil 自身が git・delta・less を探すときは、Go の `exec.LookPath` が相対パスの結果を拒否するが、プロジェクトの中を指す絶対パスの項目（direnv の `PATH_add bin` など）は防げない（以前からの残り。この変更では扱わない）。
 - 署名するときは、刻印の前に「1Password などの承認の画面が出たら、承認してください」と知らせる（Plain でも同じ）。承認を待つあいだ、何も出ていないと固まって見えるため。署名のときに pinentry や 1Password の確認が出ることがあるので、8 の手順は演出を描かずに行う。
 - 署名に失敗したら（承認を拒んだ、時間切れなど）、`update-ref` も index の整理も push もせずに止める。`commit-tree` の標準エラーは（制御文字を処理したうえで）そのまま見せ、エラーの文では繰り返さない。承認を拒んだのか設定の誤りなのかは sigil には分からないので、両方の対処を示す。銘のファイルは残るので、そのままやり直せる。
 - `git add` は、利用者の全体設定にある filter（`.gitattributes` で指定されたもの）を実行する。これは利用者が入れた道具なので許す（LFS は下のとおり拒否する）。

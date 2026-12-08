@@ -46,7 +46,15 @@ const (
 	ansiGray    = "\033[90m" // 区切り
 	ansiDim     = "\033[2m"  // 全体を少し暗く
 	ansiReset   = "\033[0m"
+
+	// ansiBadge は、先頭のコンテナの目印の色（太字の明るい青）。ホストの行にない色で、DIM の外に置く。
+	ansiBadge = "\033[1;94m"
 )
+
+// statusBadge は、行の先頭に出すコンテナの目印。ホストのステータスラインと見た目を合わせたので、
+// 目印がないと、いまホストとコンテナのどちらの Claude Code にいるのか分かりにくい（設計書 27 章）。
+// sigil-check が出す固定の文字で、プロジェクトのコードからは変えられない。
+const statusBadge = ansiBadge + "🐳 sigil" + ansiReset
 
 // statusSep は項目の区切り、statusRateSep は 5 時間と週間のリミットの間の区切り。
 const (
@@ -137,7 +145,8 @@ func statusLine(in statusInput) string {
 	if len(items) == 0 {
 		return ""
 	}
-	return ansiDim + strings.Join(items, statusSep) + ansiReset
+	// 目印は DIM の外に置き、暗くならないようにする（ひと目でコンテナと分かるように）
+	return statusBadge + statusSep + ansiDim + strings.Join(items, statusSep) + ansiReset
 }
 
 // gauge は、リミットの使用量を「SES ▰▰▱▱▱▱▱▱▱▱ 24%」の形にする。50% 以上で ⚠️、80% 以上で 🔥 と赤を付ける。

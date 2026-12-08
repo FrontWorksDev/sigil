@@ -9,12 +9,25 @@ import (
 // sgrRe は、sigil-check が自分で出す色の指定（ESC [ 数字 m）。
 var sgrRe = regexp.MustCompile("\x1b\\[[0-9;]*m")
 
-// runStatusline は、出力から色の指定を除いた文字列（plain）を返す。色の並びは TestStatuslineColors で確かめる。
+// badgePlain は、色の指定を除いた先頭の目印と区切り。
+const badgePlain = "🐳 sigil | "
+
+// runStatusline は、出力から色の指定と先頭の目印を除いた文字列（plain）を返す。
+// 何かを出すときは必ず目印が先頭にあることを、ここで全テストについて確かめる。
+// 色の並びは TestStatuslineColors で確かめる。
 func runStatusline(t *testing.T, in string) (string, int) {
 	t.Helper()
 	var b strings.Builder
 	code := statuslineSafe(strings.NewReader(in), &b)
-	return sgrRe.ReplaceAllString(b.String(), ""), code
+	plain := sgrRe.ReplaceAllString(b.String(), "")
+	if plain == "" {
+		return "", code
+	}
+	if !strings.HasPrefix(plain, badgePlain) {
+		t.Errorf("先頭にコンテナの目印がない: %q", plain)
+		return plain, code
+	}
+	return strings.TrimPrefix(plain, badgePlain), code
 }
 
 func TestStatuslineAll(t *testing.T) {
@@ -42,13 +55,15 @@ func TestStatuslineAll(t *testing.T) {
 }
 
 func TestStatuslineColors(t *testing.T) {
-	// 色の並びはホストのステータスラインと同じ（全体を DIM で囲み、項目ごとに色を付けて戻す）
+	// 先頭のコンテナの目印は太字の青で、DIM の外に置く（ホストの行と見分けるため）。
+	// その後ろの色の並びはホストのステータスラインと同じ（全体を DIM で囲み、項目ごとに色を付けて戻す）
 	in := `{"model":{"display_name":"Opus"},"workspace":{"project_dir":"/workspace/p"},"version":"1",
 		"rate_limits":{"five_hour":{"used_percentage":10},"seven_day":{"used_percentage":90}}}`
 	var b strings.Builder
 	statuslineSafe(strings.NewReader(in), &b)
 	sep := " \x1b[90m|\x1b[0m "
-	want := "\x1b[2m" +
+	want := "\x1b[1;94m🐳 sigil\x1b[0m" + sep +
+		"\x1b[2m" +
 		"\x1b[96mp\x1b[0m" + sep +
 		"\x1b[92m🤖Opus\x1b[0m" + sep +
 		"\x1b[95m🔖v1\x1b[0m" + sep +
@@ -143,7 +158,7 @@ func TestStatuslineCleansValues(t *testing.T) {
 	var b strings.Builder
 	statuslineSafe(strings.NewReader(in), &b)
 	got := sgrRe.ReplaceAllString(b.String(), "")
-	if want := "a[31mbc | 🤖Op]52;c;ZXZpbA=… | 🔖v12\n"; got != want {
+	if want := badgePlain + "a[31mbc | 🤖Op]52;c;ZXZpbA=… | 🔖v12\n"; got != want {
 		t.Errorf("出力 = %q, want %q", got, want)
 	}
 	// sigil-check が出す色の指定を除くと、制御文字は改行だけ

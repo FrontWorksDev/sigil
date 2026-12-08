@@ -12,8 +12,9 @@ import (
 // ErrMoved は、確認のあいだにブランチが別の場所へ進んだとき。
 var ErrMoved = errors.New("別の場所で刻印されたようです。もう一度実行してください")
 
-// ErrSign は、署名を求められていて、commit-tree が失敗したとき（承認を拒んだ、時間切れなど）。
-// ブランチは動かしていない。
+// ErrSign は、署名を求められていて、commit-tree が失敗したとき（承認を拒んだ、時間切れ、
+// 鍵の設定の誤りなど）。ブランチは動かしていない。git の標準エラーは端末に流れているので、
+// 二重に出さないよう、エラーの文には含めない。
 var ErrSign = errors.New("署名できなかったので、コミットしていません")
 
 // SignEnabled は、リポジトリから見た commit.gpgSign（全体・リポジトリの設定）を読む。
@@ -22,18 +23,19 @@ var ErrSign = errors.New("署名できなかったので、コミットしてい
 // 鍵・形式・署名のプログラム（user.signingKey、gpg.format、gpg.ssh.program など）は git に読ませる。
 // 作業ツリーの中から読まれる設定は Inspect で拒否済みなので、ここで読むのは利用者が書いた設定だけ。
 func SignEnabled(g Git) (bool, error) {
+	// --type=bool なので、真偽値として読めない値は git config 自身が失敗する。
+	// 出力は true か false だけのはずだが、それ以外も読めないものとして扱う（分からないときは止める）。
 	out, err := g.Out(nil, "config", "--type=bool", "--default=false", "--get", "commit.gpgSign")
-	if err != nil {
-		return false, err
+	if err == nil {
+		switch strings.TrimSpace(out) {
+		case "true":
+			return true, nil
+		case "false":
+			return false, nil
+		}
+		err = fmt.Errorf("git config が %s を返しました", ui.EscapeLine(strings.TrimSpace(out)))
 	}
-	switch v := strings.TrimSpace(out); v {
-	case "true":
-		return true, nil
-	case "false":
-		return false, nil
-	default:
-		return false, fmt.Errorf("commit.gpgSign を真偽値として読めません（%s）", ui.EscapeLine(v))
-	}
+	return false, fmt.Errorf("commit.gpgSign を真偽値として読めません。git の設定を確かめてください（%w）", err)
 }
 
 // Seal は、確定した tree をコミットにして、ブランチを進める。
@@ -66,7 +68,7 @@ func Seal(g Git, r Repo, s Snapshot, message string, pathspec []string, sign boo
 	out, err := g.Interactive(strings.NewReader(message+"\n"), stderr, args...)
 	if err != nil {
 		if sign {
-			return "", fmt.Errorf("%w（%s）", ErrSign, err.Error())
+			return "", ErrSign
 		}
 		return "", err
 	}

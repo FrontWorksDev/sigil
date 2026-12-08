@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 
 	"github.com/FrontWorksDev/sigil/internal/runner"
@@ -17,6 +18,49 @@ var SafeConfig = []string{
 	"-c", "core.fsmonitor=false",
 	"-c", "submodule.recurse=false",
 	"-c", "diff.ignoreSubmodules=all",
+}
+
+// SafePath は、ホストの git に渡す PATH を作る。空の項目・相対パス・プロジェクト（root）の中を
+// 指す項目を取り除く。git は -C root で動くので、相対パスや空の項目（PATH の先頭の : など）は
+// root から探される。そこはコンテナが書ける作業ツリーで、署名のプログラム（ssh-keygen・gpg）、
+// push の ssh、filter のコマンドなど、git が名前で起動するものを置き換えられてしまう。
+// 絶対パスでも root の中を指すもの（リンクを解いた先も含む）は、同じ理由で外す。
+// 利用者がそこに置いた道具は git の中からは使えなくなるが、sigil commit の git が使うのは
+// 署名・ssh・filter など、ふつうはプロジェクトの外に入っているものなので、受け入れる。
+func SafePath(path, root string) string {
+	roots := []string{filepath.Clean(root)}
+	if r, err := filepath.EvalSymlinks(root); err == nil {
+		roots = append(roots, r)
+	}
+	var keep []string
+	for _, e := range filepath.SplitList(path) {
+		if e == "" || !filepath.IsAbs(e) {
+			continue
+		}
+		cands := []string{filepath.Clean(e)}
+		if r, err := filepath.EvalSymlinks(e); err == nil {
+			cands = append(cands, r)
+		}
+		if !insideAny(cands, roots) {
+			keep = append(keep, e)
+		}
+	}
+	return strings.Join(keep, string(filepath.ListSeparator))
+}
+
+// insideAny は、cands のどれかが roots のどれかと同じか、その下にあるかを返す。
+// 大文字と小文字を区別しないファイルシステム（macOS の既定）もあるので、区別せずに比べる
+// （取り除きすぎても、git が見つけられないだけで安全側）。
+func insideAny(cands, roots []string) bool {
+	for _, c := range cands {
+		for _, r := range roots {
+			rel, err := filepath.Rel(strings.ToLower(r), strings.ToLower(c))
+			if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Git は、ホストの git を安全な設定で呼ぶ。

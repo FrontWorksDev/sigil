@@ -15,8 +15,9 @@ import (
 	"github.com/FrontWorksDev/sigil/internal/runner"
 )
 
-// gitIsolation は、利用者の全体設定を読まないための環境変数。
-var gitIsolation = []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1"}
+// gitIsolation は、利用者の全体設定を読まず、git の言葉を英語にそろえるための環境変数
+// （テストは git の英語の文を見ることがあるので、開発者の言語の設定に左右されないように）。
+var gitIsolation = []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "LC_ALL=C", "LANGUAGE="}
 
 type cmdCall struct {
 	name  string

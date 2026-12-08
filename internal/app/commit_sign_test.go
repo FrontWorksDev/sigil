@@ -148,7 +148,70 @@ func TestCommitSignFailureStops(t *testing.T) {
 			t.Errorf("標準エラーに %q がない: %s", want, se)
 		}
 	}
+	// git の標準エラーは流れた分だけで、エラーの文で繰り返さない
+	if n := strings.Count(se, "gpg failed to sign"); n != 1 {
+		t.Errorf("git のエラーが %d 回出た: %s", n, se)
+	}
 	if strings.Contains(se, "刻印しました") || strings.Contains(se, "push 先の確認") {
 		t.Errorf("失敗したのに先へ進んだ: %s", se)
 	}
+}
+
+// PATH の相対パス・空の項目・プロジェクトの中の項目から、コンテナが置いた署名のプログラムを
+// ホストで起動させない（git は -C <root> で動くので、相対パスはプロジェクトの中から探される）。
+func TestCommitSignIgnoresPathInsideProject(t *testing.T) {
+	c := newCommitEnv(t)
+	planted := "#!/bin/sh\ntouch \"" + filepath.Join(c.proj, "PLANTED_RAN") + "\"\nexit 1\n"
+	for _, rel := range []string{"rel/fakegpg", "fakegpg", "abs/fakegpg"} {
+		if err := os.Chmod(c.write(rel, planted), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// プロジェクトの外にある、利用者が入れた本物（の代わり）
+	tools := realTemp(t)
+	ok := "#!/bin/sh\ncat >/dev/null\necho '[GNUPG:] SIG_CREATED D 1 8 00 0 0' >&2\n" +
+		"printf '%s\\n' '-----BEGIN PGP SIGNATURE-----' '' 'ZmFrZQ==' '-----END PGP SIGNATURE-----'\n"
+	if err := os.WriteFile(filepath.Join(tools, "fakegpg"), []byte(ok), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c.vars["PATH"] = strings.Join([]string{"", "rel", ".", filepath.Join(c.proj, "abs"), tools, os.Getenv("PATH")}, ":")
+	c.git("config", "commit.gpgSign", "true")
+	c.git("config", "gpg.format", "openpgp")
+	c.git("config", "gpg.program", "fakegpg") // 名前だけ（PATH から探させる）
+	c.write("a.txt", "two\n")
+	c.write(gitcommit.MessageFile, "fix: a\n")
+	c.tty = "y\n"
+	if code := c.run("commit"); code != 0 {
+		t.Fatalf("code = %d, stderr = %s", code, c.stderr.String())
+	}
+	if _, err := os.Stat(filepath.Join(c.proj, "PLANTED_RAN")); err == nil {
+		t.Fatal("プロジェクトの中のプログラムがホストで動いた")
+	}
+	if !strings.Contains(c.git("cat-file", "commit", "HEAD"), "\ngpgsig ") {
+		t.Error("コミットに署名がない")
+	}
+}
+
+// commit.gpgSign が真偽値でなければ、フックを動かす前、確認を聞く前に止める。
+func TestCommitInvalidGpgSignStopsEarly(t *testing.T) {
+	c := newCommitEnv(t)
+	c.git("config", "commit.gpgSign", "maybe")
+	c.hook(".git/hooks/pre-commit")
+	c.container("running", curLayout)
+	c.write("a.txt", "two\n")
+	c.write(gitcommit.MessageFile, "fix: a\n")
+	c.tty = "y\n"
+	if code := c.run("commit"); code != 1 {
+		t.Fatalf("code = %d, stderr = %s", code, c.stderr.String())
+	}
+	if !strings.Contains(c.stderr.String(), "commit.gpgSign を真偽値として読めません") {
+		t.Errorf("標準エラー: %s", c.stderr.String())
+	}
+	if n := len(c.dockerExecs()); n != 0 {
+		t.Errorf("フックを %d 回動かした", n)
+	}
+	if c.ttyOpened != 0 {
+		t.Error("確認を聞いた")
+	}
+	c.noCommitTree()
 }

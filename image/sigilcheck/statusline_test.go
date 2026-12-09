@@ -152,7 +152,7 @@ func TestStatuslineCleansValues(t *testing.T) {
 	// 値は端末にそのまま出るので、制御文字と双方向の書式文字を取り除く
 	in := `{
 		"model": {"display_name": "Op\u001b]52;c;ZXZpbA==\u0007us\n2"},
-		"workspace": {"project_dir": "/workspace/a\u001b[31mb‮c"},
+		"workspace": {"project_dir": "/workspace/a\u001b[31mb\u202ec"},
 		"version": "1\r\u009b2"
 	}`
 	var b strings.Builder

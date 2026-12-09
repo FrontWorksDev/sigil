@@ -81,7 +81,7 @@ README.md, examples/sigil-commit.md（コンテナの Claude Code への説明�
 
 `TestReadMessage` を表で書く:
 - 通常: `"feat: x\n\nbody\n"` → `"feat: x\n\nbody"`
-- BOM・CRLF: `"﻿feat: x\r\n\r\nbody\r\n"` → `"feat: x\n\nbody"`
+- BOM・CRLF: `"\ufefffeat: x\r\n\r\nbody\r\n"` → `"feat: x\n\nbody"`
 - 制御文字: `"fix\x1b[31m: y\x07\n"` → `"fix[31m: y"`（ESC と BEL だけが消える）。`\t` は残る
 - `#` 行: `"a\n# keep\n"` → `"a\n# keep"`
 - 前後の空行: `"\n\n a\n\n"` → `" a"`
@@ -130,7 +130,7 @@ Expected: PASS
 
 - [ ] **Step 1: 失敗するテストを書く**
 
-- `TestEscape`: `"a\x1b[2Jb"` → `"a^[[2Jb"`、`"\x7f"` → `"^?"`、`"\u0085"` → `"<U+0085>"`、`"x‮y"` → `"x<U+202E>y"`、`"日本語 🎉\tz\n"` → そのまま
+- `TestEscape`: `"a\x1b[2Jb"` → `"a^[[2Jb"`、`"\x7f"` → `"^?"`、`"\u0085"` → `"<U+0085>"`、`"x\u202ey"` → `"x<U+202E>y"`、`"日本語 🎉\tz\n"` → そのまま
 - `TestEscapeLine`: `"a\nb\tc"` → `"a^Jb^Ic"`
 - `TestGitAddsSafeConfig`: 記録する偽の Runner で `Git{Root: "/r"}.Out(nil, "status")` を呼ぶと、argv が `-C /r -c core.hooksPath=/dev/null -c core.fsmonitor=false -c submodule.recurse=false -c diff.ignoreSubmodules=all status` になる
 - `TestGitErrorEscapesStderr`: 偽の Runner が標準エラーに `"bad\x1b[31m"` を書いて失敗すると、エラーの文字列に `\x1b` が含まれず、`^[` が含まれる
@@ -345,7 +345,7 @@ esac
 
 - [ ] **Step 1: 失敗するテストを書く**
 
-- `TestCommitScreenEscapes`: Path に `"a\x1b[2J.txt"`、Message に `"x"`、Warning の Reason にリンク先 `"‮"` を入れて Color で描く。出力から sigil の付けた SGR（`\x1b[` + 数字と `;` + `m`）を取り除くと、`\x1b` も U+202E も残らない。`^[[2J` と `<U+202E>` は含まれる
+- `TestCommitScreenEscapes`: Path に `"a\x1b[2J.txt"`、Message に `"x"`、Warning の Reason にリンク先 `"\u202e"` を入れて Color で描く。出力から sigil の付けた SGR（`\x1b[` + 数字と `;` + `m`）を取り除くと、`\x1b` も U+202E も残らない。`^[[2J` と `<U+202E>` は含まれる
 - `TestCommitScreenPlain`: Plain の出力に `\x1b` がない。`✚ 追加`、`⚠`、`ホストでは hooks を実行していません` を含む
 - `TestCommitScreenMono`: Mono の出力に `\x1b[3` がない（色なし）
 - `TestCommitScreenNarrow`: Cols=40 で、どの行も `Width` が 40 以下。長いパスは `…` で詰める

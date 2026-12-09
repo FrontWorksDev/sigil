@@ -261,8 +261,8 @@ git commit -m "sigil stop で、ボリュームが残っていることと消し
 // TestPurgeVolumeRmFailure: volume rm がエラー → 終了コード 1、stderr に "ほかのペインで sigil を使っていないか"
 // TestPurgeRechecksLabelBeforeRemove: 1 回目の inspect は一致、確認のあとの inspect（onFunc で回数を数える）は "/other" →
 //   そのボリュームを rm に渡さない
-// TestPurgeEscapesDisplay: プロジェクトのフォルダ名に "‮" を含める → stderr に "<U+202E>" が出て、生の U+202E は出ない
-//   （Edit ツールで書くと実際の文字になることがあるので、Go の文字列では必ず "‮" のエスケープで書く）
+// TestPurgeEscapesDisplay: プロジェクトのフォルダ名に "\u202e" を含める → stderr に "<U+202E>" が出て、生の U+202E は出ない
+//   （Edit ツールで書くと実際の文字になることがあるので、Go の文字列では必ず "\u202e" のエスケープで書く）
 // TestDashDashPurgeRunsInContainer: e.run("--", "purge") → Exec の argv の末尾が "purge"、"docker volume rm" を呼ばない
 ```
 

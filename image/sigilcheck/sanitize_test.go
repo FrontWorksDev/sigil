@@ -13,7 +13,7 @@ func TestClean(t *testing.T) {
 		{"c1\u009b31m", "c131m"},
 		{"del\x7f", "del"},
 		{"tab\tnl\ncr\r", "tabnlcr"},
-		{"bidi‮evil⁦x⁩‏", "bidievilx"},
+		{"bidi\u202eevil\u2066x\u2069\u200f", "bidievilx"},
 		{"bad\xffutf8", "bad�utf8"},
 	}
 	for _, tt := range tests {

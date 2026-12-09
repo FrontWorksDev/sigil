@@ -27,10 +27,10 @@ func TestReadMessage(t *testing.T) {
 		{"空白だけの行", "\n \n\t\na\n \n", "a", nil},
 		{"空", "\n \n", "", ErrNoMessage},
 		{"不正な UTF-8", "\xff", "", errAny},
-		{"U+202E", "a‮b", "", errAny},
-		{"U+2066", "a⁦b", "", errAny},
-		{"U+200F", "a‏b", "", errAny},
-		{"U+061C", "a؜b", "", errAny},
+		{"U+202E", "a\u202eb", "", errAny},
+		{"U+2066", "a\u2066b", "", errAny},
+		{"U+200F", "a\u200fb", "", errAny},
+		{"U+061C", "a\u061cb", "", errAny},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

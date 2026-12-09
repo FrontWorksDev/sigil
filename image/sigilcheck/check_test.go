@@ -327,9 +327,9 @@ func TestToolVersionSanitized(t *testing.T) {
 	f := newFake()
 	f.cmds = map[string]string{"go": "/usr/local/go/bin/go"}
 	s := f.sys()
-	s.version = func(string, string) string { return "go\x1b]52;c;ZXZpbA==\x07 1.27‮" }
+	s.version = func(string, string) string { return "go\x1b]52;c;ZXZpbA==\x07 1.27\u202e" }
 	for _, l := range sectionLines(check(s), "ツール") {
-		if strings.ContainsAny(l, "\x1b\x07‮") {
+		if strings.ContainsAny(l, "\x1b\x07\u202e") {
 			t.Errorf("制御文字が残っている: %q", l)
 		}
 	}

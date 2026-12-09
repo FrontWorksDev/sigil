@@ -33,12 +33,12 @@ func TestCommitScreenEscapes(t *testing.T) {
 	v := sampleView()
 	v.Files = []FileRow{{Status: 'A', Path: "a\x1b[2J.txt", OldPath: "o\x1b[2J", Added: 1}}
 	v.Message = "x"
-	v.Warnings = []WarnRow{{Path: "l\x1b[2J", Reason: "リンク先 ‮"}}
+	v.Warnings = []WarnRow{{Path: "l\x1b[2J", Reason: "リンク先 \u202e"}}
 	v.Branch = "b\x1b[2J"
 	v.HeadSubject = "s\x1b[2J"
 	u.CommitScreen(v)
 	out := ownSGR(buf.String())
-	if strings.ContainsRune(out, '\x1b') || strings.ContainsRune(out, '‮') {
+	if strings.ContainsRune(out, '\x1b') || strings.ContainsRune(out, '\u202e') {
 		t.Errorf("制御文字が残っている: %q", out)
 	}
 	if !strings.Contains(out, "^[[2J") || !strings.Contains(out, "<U+202E>") {

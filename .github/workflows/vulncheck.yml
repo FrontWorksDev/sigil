@@ -1,6 +1,6 @@
 # Go 本体と標準ライブラリの既知の脆弱性を govulncheck で確かめる（設計書 18 章、issue #5）。
 # 脆弱性はコードを変えなくても後から公表されるので、定期実行でも動かす。
-# 見つかったら、.tool-versions と go.mod の Go の版を上げる。
+# 見つかったら、.tool-versions の Go の版を上げる（go.mod は下限なので、パッチの版は書かない）。
 name: vulncheck
 
 on:

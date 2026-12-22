@@ -60,7 +60,7 @@ SIGIL_IMAGE=sigil:dev-test ./bin/sigil build    # 検証用イメージ
 
 ## 作業環境の注意
 
-- Go は asdf で固定している（`.tool-versions` の `golang 1.27.4`）。
+- Go は `.tool-versions`（`golang 1.27.5`）で固定し、mise で入れている。
 - ファイルは Write / Edit ツールで作る。Bash の heredoc（`cat > file <<EOF`）は、中身によっては危険なコマンドとして止められる。
 - Edit / Write で `"\ufeff"` などのエスケープを書くと、実際の文字になることがある（Go では `illegal byte order mark` のエラー）。`perl -CSD -pi -e 's/\x{FEFF}/\\ufeff/g'` などで戻す。
 - 日本語を含む文字列の置き換えは Edit ツールで行う。`perl` や `sed` では、一致しなくてもエラーにならず、置き換わらないことがある。

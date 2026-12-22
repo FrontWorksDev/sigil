@@ -16,10 +16,10 @@ npm / PyPI などのサプライチェーン攻撃や悪意あるリポジトリ
 
 ## インストール
 
-Go 1.27.4 を asdf で入れてから、ビルドしてインストールします。
+Go 1.27.5 を mise で入れてから、ビルドしてインストールします。
 
 ```sh
-asdf install golang 1.27.4    # .tool-versions で固定しています
+mise install go               # 版は .tool-versions で固定しています（1.27.5）
 make test
 make install                  # ~/.local/bin/sigil に置きます
 sigil build                   # sigil:latest イメージを作ります

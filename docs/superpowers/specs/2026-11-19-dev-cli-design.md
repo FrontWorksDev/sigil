@@ -49,7 +49,7 @@ examples/             設定ファイルのひな形
 
 ## 3. 技術的な制約
 
-- **Go 1.27.4**（2026-11 時点の最新）。リポジトリ直下の `.tool-versions` に `golang 1.27.4` と書いて asdf で固定する。`go.mod` は `go 1.27`。
+- **Go 1.27.5**（2026-12 時点の最新）。リポジトリ直下の `.tool-versions` に `golang 1.27.5` と書いて固定し、mise で入れる。`go.mod` は `go 1.27`。
 - Go の標準ライブラリのみ。cgo なし（`CGO_ENABLED=0`）。macOS（arm64 / amd64）で動く 1 つのバイナリ。
 - `image/` は `//go:embed` でバイナリに埋め込み、`sigil build` のときに一時フォルダへ書き出してビルドコンテキストにする。書き出すのは `Dockerfile` と、`sigilcheck/` の Go のソース（`_test.go` を除く）と、そのときに作る `sigilcheck/go.mod`（11 章の「sigil-check」）。
 - ユーザー向けのメッセージとエラーは日本語。先頭に `sigil: ` を付けて標準エラーに出し、終了コード 1。
@@ -382,7 +382,7 @@ docker build --pull --build-arg USER_UID=<os.Getuid()> --build-arg USER_GID=<os.
 ## 12. 構成（builder の裁量で変えてよいが、テストしやすい分け方を保つこと）
 
 ```
-.tool-versions              golang 1.27.4
+.tool-versions              golang 1.27.5
 go.mod                      module github.com/FrontWorksDev/sigil / go 1.27
 main.go                     app.Run の結果で終了コードを決めるだけ
 image/
@@ -484,7 +484,7 @@ Docker・git・op・端末がなくても `go test ./...` が通ること。少�
 - `CGO_ENABLED=0 GOOS=darwin GOARCH=arm64` と `amd64` でビルドできる。
 - 14 章の検証結果を報告している。
 - `README.md`（日本語）に次を書いている:
-  - インストール（Go 1.27.4 を asdf で入れる、`make install`）
+  - インストール（Go 1.27.5 を mise で入れる、`make install`）
   - `dev`（devbox）からの移行: 設定ファイル・コンテナ・ボリューム・イメージの名前が変わったことと、その移し方・片付け方。
   - 使い方
   - このリポジトリ自体をホストで動かすことの注意: コンテナ内で編集したら、ホストで `git diff` を確認してからビルドする。
@@ -716,7 +716,7 @@ issue #5。sigil はホストで動く唯一の信頼された道具なので、
 - **ci.yml の build**: Linux のランナーから `CGO_ENABLED=0 GOOS=darwin GOARCH=arm64` と `amd64` で `go build -trimpath` する。
 - **外部モジュールがないこと**: `go list -m all` の出力が `github.com/FrontWorksDev/sigil`（このモジュール自身）だけであることを確かめる。`go.mod` を grep するより、Go 自身の解釈で見るほうが確実なため。
 - **Codecov**: ubuntu の `coverage.out` だけを送る。`CODECOV_TOKEN` は Secrets に入れる。フォークからの PR には Secrets が渡らないので、トークンなしでの送信（公開リポジトリで使える tokenless upload）に任せる。`pull_request_target` は使わない（フォークのコードに Secrets を渡すため）。Dependabot の PR も `CODECOV_TOKEN` が空になるが、フォークではないのでトークンなしの送信に切り替わらず、Codecov に断られる。Actions の更新だけなので、カバレッジは要らないものとし、`fail_ci_if_error: false` で CI は通す。codecov-action は実行時に Codecov の CLI を別にダウンロードし、これはロックファイルで固定されないので、action の入力で CLI の版も固定する。この版は Dependabot では上がらないので、手で上げる（四半期に 1 回を目安にする）。README にバッジを付ける（公開リポジトリなので、表示用のトークンは付けない）。
-- **govulncheck**: `go install golang.org/x/vuln/cmd/govulncheck@<版>` で版を固定して入れ（`@latest` にしない）、`govulncheck ./...` が脆弱性を見つけたら失敗させる。darwin/arm64・darwin/amd64・linux を対象に調べる（アーキテクチャごとのコードにだけある脆弱性を取りこぼさないため）。ランナーの中だけで使い、ホストにも `go.mod` にも入れない（外部モジュールを入れない方針は sigil 本体のコードの話で、CI の道具は当たらない）。対処は `.tool-versions` と `go.mod` の Go の版を上げること。脆弱性はコードを変えなくても後から公表されるので、定期実行でも動かす。govulncheck の版は Dependabot では拾えないので、手で上げる（四半期に 1 回を目安にする）。
+- **govulncheck**: `go install golang.org/x/vuln/cmd/govulncheck@<版>` で版を固定して入れ（`@latest` にしない）、`govulncheck ./...` が脆弱性を見つけたら失敗させる。darwin/arm64・darwin/amd64・linux を対象に調べる（アーキテクチャごとのコードにだけある脆弱性を取りこぼさないため）。ランナーの中だけで使い、ホストにも `go.mod` にも入れない（外部モジュールを入れない方針は sigil 本体のコードの話で、CI の道具は当たらない）。対処は `.tool-versions` の Go の版を上げること（`go.mod` は下限なので、パッチの版は書かない）。脆弱性はコードを変えなくても後から公表されるので、定期実行でも動かす。govulncheck の版は Dependabot では拾えないので、手で上げる（四半期に 1 回を目安にする）。
 - **Go の版**: `actions/setup-go` に `go-version-file: .tool-versions` を渡し、手元と同じ版にする。`GOTOOLCHAIN=local` にして、`go.mod` を理由に別の版のツールチェーンをダウンロードさせない。
 
 ### 守ること
@@ -2109,3 +2109,4 @@ sigil:   コミットは sigil commit で行ってください（フックはコ
 | 2026-12-08 | `sigil commit` は `commit.gpgSign` を sigil が読み（`--type=bool --default=false`）、true なら `commit-tree` に `-S` だけを付ける。鍵・形式・署名のプログラムは指定も上書きもしない。真偽値として読めない値はエラー。署名するときは刻印の前に承認の画面が出ることを知らせ（Plain でも）、署名に失敗したら `update-ref`・index の整理・push をせずに止める（17 章） | `commit-tree` は `commit.gpgSign` を読まず（git 2.56.1 で確認）、署名の設定があってもコミットに署名が付いていなかった（2026-11-23 の決定の誤り）。設計段階のセキュリティのエージェントのレビュー: 署名のプログラムと鍵は全体の設定と `.git/config` からしか読まれず、作業ツリーの中から読まれる設定は Inspect が、書ける `.git` は 25 章の確かめが拒否するので、コンテナからは選べない。署名するのは確認の画面で見せた tree と銘そのもの。失敗は署名なしで続けず止める（fail closed）。受け入れるリスク: (1) 25 章の「docker に問い合わせられないときは進める」例外では、ホストで動くものに署名のプログラムが加わる（例外そのものは以前から）。(2) 署名の待ちにタイムアウトはない（Ctrl-C で止められ、`update-ref` の前なのでブランチは動かない）。(3) 署名のプログラムの標準エラーは Write ごとに Escape するので、多バイト文字が分かれると U+FFFD に化けるが、C1 などの生のバイトは端末に届かない |
 | 2026-12-08 | `/code-review` を受け、`sigil commit` のホストの git に、PATH から空の項目・相対パス・プロジェクトの中を指す項目を外して渡す。`commit.gpgSign` は `Inspect` の直後（フックと確認の前）に読む。署名の失敗では git の標準エラーを繰り返さず、承認の拒否と設定の誤りの両方の対処を示す。テストの git の言葉を `LC_ALL=C` で英語にそろえる（17 章） | `-S` で、ホストの git が署名のプログラムを名前で探して起動するようになった。git は `-C <root>` で動くので、利用者の PATH に `.`・`node_modules/.bin`・空の項目があると、コンテナが作業ツリーに置いたプログラムがホストで動く（実機で再現）。同じ穴は push の `ssh` や filter にもあったので、まとめて塞ぐ。プロジェクトの中に置いた道具を git の中から使えなくなるが、署名・ssh・filter は、ふつうはプロジェクトの外にある。Ctrl-C で止めたときに一時の index が残るのは以前からなので、別の issue にする |
 | 2026-12-09 | テストと計画書に生のまま入っていた見えない文字（U+202E、U+2066、U+2069、U+200F、U+061C、U+FEFF）をエスケープに戻し、追跡しているファイルにそれらがないことを Go のテストで確かめる（18 章）。対象は issue の範囲に、Trojan Source の一覧にある U+061C と、見えない U+2060〜U+2064 を足したもの | issue #28（利用者の判断）。issue のあとにも `image/sigilcheck/` のテストなど 4 ファイルに同じ文字が入っており、目で探すだけでは防げなかった。CI の段階ではなく Go のテストにしたのは、手元の `make check` で気づけ、ci.yml と `actions.lock` を変えずに済むため。テストはホストで `git ls-files` を実行するが、sigil 本体ではなく、このリポジトリの開発のときだけ動き、ほかのテストもすでに git を使っているので、設計段階のセキュリティレビューは行わない。追跡していないファイルは読まない（`.env` を開かないため）。印字できる扱いの見えない文字（異体字セレクタ、U+3164 など）は、表示の無害化と同じく #53 で扱う |
+| 2026-12-22 | Go を 1.27.5 に上げ、手元では asdf ではなく mise で入れる。版の固定は `.tool-versions` のまま。`go.mod` は `go 1.27` のままにする（18 章） | 定期実行の govulncheck が、1.27.4 の標準ライブラリの脆弱性（GO-2026-7038、GO-2026-7049、GO-2026-7051、GO-2026-7052）で失敗した。どれも 1.27.5 で直っている。mise は利用者の判断で、`.tool-versions` をそのまま読むので、CI の `setup-go` と同じファイルで固定できる。`go.mod` の go の行は下限で、CI と手元の版は `.tool-versions` で決まる |

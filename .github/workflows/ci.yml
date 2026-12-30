@@ -62,7 +62,7 @@ jobs:
       # この版は Dependabot では上がらないので、手で上げる（四半期に 1 回を目安）。
       - name: Codecov
         if: matrix.os == 'ubuntu-latest'
-        uses: codecov/codecov-action@v7.1.1
+        uses: codecov/codecov-action@v7.2.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           version: v11.3.2
